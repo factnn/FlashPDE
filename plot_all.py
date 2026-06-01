@@ -14,6 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
 
+# Model checkpoints live in triton_accelerate/output (shared data dir)
+MODEL_ROOT = ROOT.parent / "triton_accelerate" / "output"
+
 ALL_CASES = [
     "burgers_1d_steady", "burgers_1d_unsteady",
     "ldc_2d", "ldc_3d",
@@ -31,8 +34,9 @@ def run_case(case_name):
     try:
         physics = importlib.import_module(f"cases.{case_name}.physics")
         plot_mod = importlib.import_module(f"plots.{case_name}")
+        model_dir = MODEL_ROOT / case_name
         out_dir = ROOT / "output" / case_name / "figures"
-        plot_mod.plot_from_checkpoints(physics, out_dir)
+        plot_mod.plot_from_checkpoints(physics, out_dir, model_dir=model_dir)
     except Exception as e:
         print(f"  ERROR: {e}")
 
