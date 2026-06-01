@@ -61,10 +61,12 @@ ALL_BACKENDS = MLP_BACKENDS + CNN_BACKENDS
 
 
 def save_fig(fig, out_dir, name):
-    """Save figure to out_dir/name.png"""
-    out_dir = Path(out_dir)
+    """Save figure to out_dir/<name>/<timestamp>.png"""
+    from datetime import datetime
+    out_dir = Path(out_dir) / name
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{name}.png"
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = out_dir / f"{ts}.png"
     fig.savefig(path)
     plt.close(fig)
     print(f"  Saved: {path}")
