@@ -9,7 +9,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from plots import BACKEND_COLORS, BACKEND_LABELS, ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig
+from plots import BACKEND_COLORS, BACKEND_LABELS, ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig, load_loss_histories_from_csv, plot_loss_curves
 from engine.utils import BACKENDS
 
 
@@ -59,6 +59,11 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     plt.suptitle('2D Poisson — All Methods', fontsize=13)
     plt.tight_layout()
     save_fig(fig, out_dir, "solution_comparison")
+
+    # Loss curves from CSV
+    histories = load_loss_histories_from_csv(model_dir)
+    if histories:
+        plot_loss_curves(histories, out_dir, title="Poisson 2D — Loss")
 
 
 if __name__ == "__main__":

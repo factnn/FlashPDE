@@ -14,7 +14,8 @@ from pathlib import Path
 
 from plots import (
     BACKEND_COLORS, BACKEND_LABELS, BACKEND_LINESTYLES,
-    ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig
+    ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig,
+    load_loss_histories_from_csv, plot_loss_curves
 )
 
 
@@ -133,6 +134,11 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
         plot_all(physics, ctx, models, out_dir)
     else:
         print(f"  No checkpoints found in {model_dir}")
+
+    # Loss curves from CSV
+    histories = load_loss_histories_from_csv(model_dir)
+    if histories:
+        plot_loss_curves(histories, out_dir, title="LDC 2D — Loss")
 
 
 if __name__ == "__main__":

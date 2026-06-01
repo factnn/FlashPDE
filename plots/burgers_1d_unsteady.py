@@ -15,7 +15,8 @@ from pathlib import Path
 
 from plots import (
     BACKEND_COLORS, BACKEND_LABELS, BACKEND_LINESTYLES,
-    ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig
+    ALL_BACKENDS, MLP_BACKENDS, CNN_BACKENDS, save_fig,
+    load_loss_histories_from_csv, plot_loss_curves
 )
 
 SLICES = [(0, 't=0'), (25, 't=0.25'), (50, 't=0.5'), (75, 't=0.75'), (99, 't=1.0')]
@@ -139,6 +140,11 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
         plot_all(physics, ctx, models, u_exact, out_dir)
     else:
         print(f"  No checkpoints found in {model_dir}")
+
+    # Loss curves from CSV
+    histories = load_loss_histories_from_csv(model_dir)
+    if histories:
+        plot_loss_curves(histories, out_dir, title="1D Unsteady Burgers — Loss")
 
 
 if __name__ == "__main__":

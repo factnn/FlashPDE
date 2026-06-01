@@ -71,6 +71,45 @@ def save_fig(fig, out_dir, name):
 
 
 # ─── Loss Curves ─────────────────────────────────────────────────────────────
+def load_loss_histories_from_csv(model_dir, backends=None):
+    """Load loss histories from CSV files.
+
+    Args:
+        model_dir: directory containing history_<backend>_*.csv files
+        backends: list of backend names to load (default: ALL_BACKENDS)
+
+    Returns:
+        dict[backend_name] -> list of (wall_time, epoch, loss)
+    """
+    import csv
+    from pathlib import Path
+
+    model_dir = Path(model_dir)
+    if backends is None:
+        backends = ALL_BACKENDS
+
+    histories = {}
+    for backend in backends:
+        # Find most recent CSV for this backend
+        csv_files = sorted(model_dir.glob(f"history_{backend}_*.csv"))
+        if not csv_files:
+            continue
+
+        csv_path = csv_files[-1]  # most recent
+        history = []
+        with open(csv_path, 'r') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                epoch = int(row['epoch'])
+                wall_time = float(row['wall_time_s'])
+                loss = float(row['loss'])
+                history.append((wall_time, epoch, loss))
+        histories[backend] = history
+        print(f"  Loaded loss history: {csv_path.name} ({len(history)} points)")
+
+    return histories
+
+
 def plot_loss_curves(histories, out_dir, title="Loss vs Epoch"):
     """Plot loss convergence curves for multiple backends.
 
