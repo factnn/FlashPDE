@@ -60,6 +60,23 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     plt.tight_layout()
     save_fig(fig, out_dir, "solution_comparison")
 
+    # Pointwise error field
+    fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+    for idx, (backend, U_pred) in enumerate(predictions.items()):
+        if idx >= 7: break
+        ax = axes[idx // 4, idx % 4]
+        err = np.abs(U_pred - U_exact)
+        im = ax.contourf(x_np, y_np, err.T, levels=20, cmap='hot_r')
+        plt.colorbar(im, ax=ax, fraction=0.046)
+        l2 = np.linalg.norm(U_pred - U_exact) / (np.linalg.norm(U_exact) + 1e-12)
+        ax.set_title(f'{BACKEND_LABELS.get(backend, backend)[:12]}\\nL2={l2:.1e}', fontsize=8)
+        ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([])
+    # Turn off last panel
+    axes[1, 3].axis('off')
+    plt.suptitle('2D Poisson — Pointwise Error |u_pred - u_exact|', fontsize=13)
+    plt.tight_layout()
+    save_fig(fig, out_dir, "error_field")
+
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:

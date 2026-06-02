@@ -105,17 +105,17 @@ def plot_all(physics, ctx, models, out_dir):
         label = BACKEND_LABELS.get(backend, backend)
 
         axes[0].plot(x_np, rho_np[-1], 'b-', lw=1.5, label='PINN')
-        axes[0].plot(x_np, rho_ex, 'k--', lw=1.5, label='Exact')
+        axes[0].step(x_np, rho_ex, 'k-', lw=1.5, where='mid', label='Exact')
         axes[0].set_xlabel('x'); axes[0].set_ylabel(r'$\rho$')
         axes[0].set_title('Density'); axes[0].legend(); axes[0].grid(True, alpha=0.3)
 
         axes[1].plot(x_np, u_np[-1], 'r-', lw=1.5, label='PINN')
-        axes[1].plot(x_np, u_ex, 'k--', lw=1.5, label='Exact')
+        axes[1].step(x_np, u_ex, 'k-', lw=1.5, where='mid', label='Exact')
         axes[1].set_xlabel('x'); axes[1].set_ylabel('u')
         axes[1].set_title('Velocity'); axes[1].legend(); axes[1].grid(True, alpha=0.3)
 
         axes[2].plot(x_np, p_np[-1], 'g-', lw=1.5, label='PINN')
-        axes[2].plot(x_np, p_ex, 'k--', lw=1.5, label='Exact')
+        axes[2].step(x_np, p_ex, 'k-', lw=1.5, where='mid', label='Exact')
         axes[2].set_xlabel('x'); axes[2].set_ylabel('p')
         axes[2].set_title('Pressure'); axes[2].legend(); axes[2].grid(True, alpha=0.3)
 
@@ -127,14 +127,14 @@ def plot_all(physics, ctx, models, out_dir):
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
     for ax, group, title in [(axes[0], MLP_BACKENDS, 'MLP'), (axes[1], CNN_BACKENDS, 'CNN')]:
-        ax.plot(x_np, rho_ex, 'k--', lw=2.5, label='Exact (Riemann)', zorder=10)
+        ax.step(x_np, rho_ex, 'k-', lw=2, where='mid', label='Exact (Riemann)', zorder=10)
         for backend in group:
             if backend in predictions:
                 rho_np, u_np, p_np = predictions[backend]
                 color = BACKEND_COLORS[backend]
                 ls = BACKEND_LINESTYLES[backend]
                 label = BACKEND_LABELS[backend]
-                ax.plot(x_np, rho_np[-1], color=color, ls=ls, lw=1.5, label=label)
+                ax.plot(x_np, rho_np[-1], color=color, ls=ls, lw=1.5, label=label, alpha=0.85)
         ax.set_xlabel('x'); ax.set_ylabel(r'$\rho$')
         ax.set_title(f'Density at t={T_final} - {title}')
         ax.legend(fontsize=8); ax.grid(True, alpha=0.3)
@@ -157,7 +157,7 @@ def plot_all(physics, ctx, models, out_dir):
         for col, ti in enumerate(t_indices):
             # Exact at this time
             rho_ex_t, _, _ = _sod_exact_riemann(x_np, t_np[ti], gamma)
-            axes[col].plot(x_np, rho_ex_t, 'k--', lw=1.5, label='Exact')
+            axes[col].step(x_np, rho_ex_t, 'k-', lw=1.5, where='mid', label='Exact')
             axes[col].plot(x_np, rho_np[ti], color=colors[col], lw=1.5, label='PINN')
             axes[col].set_xlabel('x'); axes[col].set_ylabel(r'$\rho$')
             axes[col].set_title(f't={t_np[ti]:.3f}')

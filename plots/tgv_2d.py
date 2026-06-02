@@ -117,8 +117,15 @@ def plot_all(physics, ctx, models, out_dir):
         ax.set_aspect('equal')
         ax.set_xticks([]); ax.set_yticks([])
 
-    if n_methods <= 7:
-        axes_flat[7].axis('off')
+    # 8th panel: exact vorticity
+    omega_exact = _compute_vorticity(
+        U_exact[np.newaxis] if U_exact.ndim == 2 else U_exact,
+        V_exact[np.newaxis] if V_exact.ndim == 2 else V_exact, dx, dy)
+    ax = axes_flat[7]
+    im = ax.contourf(x_int, y_int, omega_exact[ti_mid].T, levels=20, cmap='RdBu_r')
+    ax.set_title('Exact', fontsize=9)
+    ax.set_aspect('equal')
+    ax.set_xticks([]); ax.set_yticks([])
 
     plt.suptitle(f'TGV 2D - Vorticity Comparison at t={t_np[ti_mid]:.2f}', fontsize=13)
     plt.tight_layout()
