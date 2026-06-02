@@ -60,6 +60,8 @@ def run_track2(physics, ctx, backend, device="cuda",
         history = []
         t2s = None
         t2s_ep = None
+        best_loss = float('inf')
+        best_state = None
         step_times = []
         torch.cuda.reset_peak_memory_stats()
         t0 = time.time()
@@ -79,6 +81,11 @@ def run_track2(physics, ctx, backend, device="cuda",
             lv = loss.item()
             history.append((wall, ep, lv))
 
+            if ep % 100 == 0 and lv < best_loss:
+                best_loss = lv
+                best_state = {k: v.cpu().clone() for k, v in
+                              getattr(model, '_orig_mod', model).state_dict().items()}
+
             if t2s is None and lv < threshold:
                 t2s = wall
                 t2s_ep = ep
@@ -95,9 +102,17 @@ def run_track2(physics, ctx, backend, device="cuda",
         print(f"[{backend}] run {run_i+1}: {elapsed:.1f}s  mem={mem_gb:.3f}GB  "
               f"avg_step={avg_step_ms:.2f}ms  epochs={t2s_ep or ep}")
 
-    # Save model
+    # Save best model (lowest loss during training)
     ckpt = out_dir / f"model_{backend}.pt"
-    torch.save(getattr(model, '_orig_mod', model).state_dict(), ckpt)
+    if best_state is not None:
+        torch.save(best_state, ckpt)
+    else:
+        torch.save(getattr(model, '_orig_mod', model).state_dict(), ckpt)
+
+    # Load best state back for evaluation
+    if best_state is not None:
+        getattr(model, '_orig_mod', model).load_state_dict(
+            {k: v.to(device) for k, v in best_state.items()})
 
     # Compute L2 error
     l2 = physics.compute_l2_error(model, ctx)
@@ -116,6 +131,7 @@ def run_track2(physics, ctx, backend, device="cuda",
     metrics = dict(
         history=history, elapsed=elapsed, mem_gb=mem_gb,
         t2s=t2s, t2s_ep=t2s_ep, l2=l2, final_loss=final_loss,
+        best_loss=best_loss,
         avg_step_ms=avg_step_ms, mem_bw_gbs=mem_bw_gbs,
         all_elapsed=all_elapsed, all_t2s=all_t2s,
     )
@@ -137,9 +153,10 @@ def run_track2(physics, ctx, backend, device="cuda",
     print(f"\n[{backend}] === Summary ===")
     print(f"  T2S          : {t2s:.1f}s" if t2s else "  T2S          : N/A")
     print(f"  Total_Epochs : {t2s_ep or ep}")
+    print(f"  Best_Loss    : {best_loss:.4e}")
+    print(f"  Final_Loss   : {final_loss:.4e}" if final_loss else "  Final_Loss   : N/A")
     print(f"  Avg_Step_ms  : {avg_step_ms:.2f}")
     print(f"  Peak_Mem_GB  : {mem_gb:.3f}")
-    print(f"  Final_Loss   : {final_loss:.4e}" if final_loss else "  Final_Loss   : N/A")
     print(f"  L2_Error     : {l2:.4e}" if l2 is not None else "  L2_Error     : N/A")
 
     return metrics
