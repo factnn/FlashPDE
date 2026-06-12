@@ -198,7 +198,7 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="Sod 1D — Loss")
+        plot_loss_curves(histories, out_dir, title="Sod 1D", mlp_threshold=0.1, cnn_threshold=0.05)
 
 
 if __name__ == "__main__":

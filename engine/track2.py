@@ -13,7 +13,7 @@ from .utils import make_model, get_loss_fn
 
 def run_track2(physics, ctx, backend, device="cuda",
                max_epochs=200000, lr=1e-3, threshold=None, runs=1,
-               out_dir=None):
+               out_dir=None, lbfgs_epochs=0):
     """Run convergence training.
 
     Args:
@@ -37,9 +37,12 @@ def run_track2(physics, ctx, backend, device="cuda",
             threshold = getattr(physics, 'CNN_THRESHOLD', 1e-5)
         else:
             threshold = getattr(physics, 'MLP_THRESHOLD', 1e-5)
+    # threshold=None means T2S is not tracked for this backend type
+    track_t2s = threshold is not None
 
     if out_dir is None:
-        out_dir = Path(__file__).parent.parent / "output" / physics.CASE_NAME
+        suffix = f"_lbfgs{lbfgs_epochs}" if lbfgs_epochs > 0 else ""
+        out_dir = Path(__file__).parent.parent / "output" / f"{physics.CASE_NAME}{suffix}"
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -86,7 +89,7 @@ def run_track2(physics, ctx, backend, device="cuda",
                 best_state = {k: v.cpu().clone() for k, v in
                               getattr(model, '_orig_mod', model).state_dict().items()}
 
-            if t2s is None and lv < threshold:
+            if track_t2s and t2s is None and lv < threshold:
                 t2s = wall
                 t2s_ep = ep
                 print(f"  T2S={wall:.1f}s at ep {ep} (training continues)")
@@ -101,6 +104,36 @@ def run_track2(physics, ctx, backend, device="cuda",
         all_t2s.append(t2s)
         print(f"[{backend}] run {run_i+1}: {elapsed:.1f}s  mem={mem_gb:.3f}GB  "
               f"avg_step={avg_step_ms:.2f}ms  epochs={t2s_ep or ep}")
+
+        # --- LBFGS refinement phase ---
+        if lbfgs_epochs > 0:
+            print(f"[{backend}] LBFGS refinement: {lbfgs_epochs} epochs")
+            # Load best state as starting point for LBFGS
+            if best_state is not None:
+                getattr(model, '_orig_mod', model).load_state_dict(
+                    {k: v.to(device) for k, v in best_state.items()})
+
+            lbfgs_opt = torch.optim.LBFGS(model.parameters(), lr=1.0, max_iter=20)
+            for lep in range(1, lbfgs_epochs + 1):
+                def closure():
+                    lbfgs_opt.zero_grad()
+                    l = loss_fn(model, ctx)
+                    l.backward()
+                    return l
+                loss = lbfgs_opt.step(closure)
+                lv = loss.item()
+                wall = time.time() - t0
+                history.append((wall, ep + lep, lv))
+
+                if lv < best_loss:
+                    best_loss = lv
+                    best_state = {k: v.cpu().clone() for k, v in
+                                  getattr(model, '_orig_mod', model).state_dict().items()}
+
+                if lep % 100 == 0:
+                    print(f"  LBFGS ep {lep:5d} loss={lv:.3e}")
+
+            print(f"[{backend}] LBFGS done. best_loss={best_loss:.4e}")
 
     # Save best model (lowest loss during training)
     ckpt = out_dir / f"model_{backend}.pt"

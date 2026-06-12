@@ -30,6 +30,9 @@ def plot_all(physics, ctx, models, out_dir):
     Ny = physics.Ny
     C_exact = ctx["C_exact"].cpu().numpy()
 
+    # Auto-detect case name
+    case_title = physics.CASE_NAME.replace('_', ' ').title()
+
     predictions = {}
     for backend, model in models.items():
         with torch.no_grad():
@@ -63,7 +66,7 @@ def plot_all(physics, ctx, models, out_dir):
             axes[1, col].set_aspect('equal')
             axes[1, col].set_xlabel('x'); axes[1, col].set_ylabel('y')
 
-        plt.suptitle(f'Transport 2D - {label}', fontsize=12)
+        plt.suptitle(f'{case_title} — {label}', fontsize=12)
         plt.tight_layout()
         save_fig(fig, out_dir, f"solution_{backend}")
 
@@ -85,7 +88,7 @@ def plot_all(physics, ctx, models, out_dir):
         ax.set_title(f'C(x, y=mid) at t={t_np[ti_final]:.2f} - {title}')
         ax.legend(fontsize=8); ax.grid(True, alpha=0.3)
 
-    plt.suptitle('Transport 2D - Concentration Slice Comparison', fontsize=13)
+    plt.suptitle(f'{case_title} — Slice Comparison', fontsize=13)
     plt.tight_layout()
     save_fig(fig, out_dir, "slice_comparison")
 
@@ -107,9 +110,21 @@ def plot_all(physics, ctx, models, out_dir):
     if len(predictions) <= 7:
         axes_flat[7].axis('off')
 
-    plt.suptitle(f'Transport 2D - |C_pred - C_exact| at t={t_np[ti_final]:.2f}', fontsize=13)
+    plt.suptitle(f'{case_title} — |Pred - Exact| at t={t_np[ti_final]:.2f}', fontsize=13)
     plt.tight_layout()
     save_fig(fig, out_dir, "error_field")
+
+    # --- Exact solution standalone figure ---
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    for col, (ti, tl) in enumerate(zip(time_indices, time_labels)):
+        im = axes[col].contourf(x_np, y_np, C_exact[ti].T, levels=20, cmap='RdBu_r')
+        plt.colorbar(im, ax=axes[col])
+        axes[col].set_title(f'Exact at {tl}')
+        axes[col].set_aspect('equal')
+        axes[col].set_xlabel('x'); axes[col].set_ylabel('y')
+    plt.suptitle(f'{case_title} — Exact Solution', fontsize=12)
+    plt.tight_layout()
+    save_fig(fig, out_dir, "solution_exact")
 
 
 def plot_from_checkpoints(physics, out_dir, model_dir=None):
@@ -141,7 +156,7 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="Transport 2D — Loss")
+        plot_loss_curves(histories, out_dir, title="Transport 2D", mlp_threshold=1e-3, cnn_threshold=1e-3)
 
 
 if __name__ == "__main__":

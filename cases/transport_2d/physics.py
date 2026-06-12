@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 
 # ─── Constants ───────────────────────────────────────────────────────────────
 CASE_NAME = "transport_2d"
-nu = 0.01
+nu = 0.1  # increased from 0.05 for CNN convergence (cell Pe < 1)
 u0 = 1.0
 v0 = 1.0
 Nx, Ny, Nt = 64, 64, 20

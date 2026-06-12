@@ -169,8 +169,9 @@ def loss_canpinn(model, ctx):
 def loss_triton(model, ctx):
     from kernels.stencil_2d_compressible import compressible_sod_residual_triton
     rho, rhou, E = infer(model, ctx)
-    return compressible_sod_residual_triton(rho, rhou, E, ctx["dx"], ctx["dt"], gamma) + \
-           10 * _ic_loss(rho, rhou, E, ctx["X"]) + _bc_loss(rho, rhou, E)
+    rho_ic, m_ic, e_ic = _sod_ic(ctx["X"][0])
+    return compressible_sod_residual_triton(rho, rhou, E, ctx["dx"], ctx["dt"], gamma,
+                                             rho_ic, m_ic, e_ic, ic_weight=10.0, bc_weight=1.0)
 
 
 # ─── Riemann Exact Solver ─────────────────────────────────────────────────────

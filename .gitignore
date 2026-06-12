@@ -5,3 +5,6 @@ output/
 *.npy
 *.npz
 .triton/
+docs/
+paper/
+results.md

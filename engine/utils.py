@@ -3,8 +3,8 @@ import torch
 
 
 BACKENDS = [
-    "mlp_vanilla", "mlp_canpinn", "mlp_compile", "mlp_triton",
-    "cnn_canpinn", "cnn_compile", "cnn_triton",
+    "mlp_vanilla", "mlp_canpinn", "mlp_compile", "mlp_triton", "mlp_triton_compile",
+    "cnn_canpinn", "cnn_compile", "cnn_triton", "cnn_triton_compile",
 ]
 
 
@@ -24,5 +24,5 @@ def get_loss_fn(physics, backend: str):
         return physics.loss_vanilla
     elif "triton" in backend:
         return physics.loss_triton
-    else:  # canpinn or compile
+    else:
         return physics.loss_canpinn

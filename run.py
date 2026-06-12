@@ -27,7 +27,8 @@ ALL_CASES = [
     "ldc_2d", "ldc_3d",
     "tgv_2d", "tgv_3d",
     "transport_2d", "sod_1d",
-    "diffusion_1d", "diffusion_2d", "tgv_3d_smooth", "poisson_2d", "poisson_3d",
+    "diffusion_1d", "diffusion_2d", "heat_2d", "wave_2d", "heat_3d",
+    "tgv_3d_smooth", "poisson_2d", "poisson_3d",
 ]
 
 
@@ -52,6 +53,10 @@ def parse_args():
     p.add_argument("--threshold", type=float, default=None,
                    help="Override loss threshold (default: 1e-5)")
     p.add_argument("--runs", type=int, default=1)
+    p.add_argument("--lbfgs-epochs", type=int, default=0,
+                   help="LBFGS refinement epochs after Adam (0=disabled)")
+    p.add_argument("--out-dir", type=str, default=None,
+                   help="Override output directory")
     return p.parse_args()
 
 
@@ -83,7 +88,9 @@ def run_case(case_name, backends, tracks, args):
         for backend in backends:
             run_track2(physics, ctx, backend=backend, device=device,
                        max_epochs=max_epochs, lr=args.lr,
-                       threshold=threshold, runs=args.runs)
+                       threshold=threshold, runs=args.runs,
+                       lbfgs_epochs=args.lbfgs_epochs,
+                       out_dir=args.out_dir)
 
 
 def main():

@@ -60,27 +60,44 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     plt.tight_layout()
     save_fig(fig, out_dir, "solution_comparison")
 
-    # Pointwise error field
+    # Pointwise error field (unified colorbar)
+    # First pass: find global max error
+    all_errors = []
+    for idx, (backend, U_pred) in enumerate(predictions.items()):
+        if idx >= 7: break
+        all_errors.append(np.abs(U_pred - U_exact).max())
+    vmax_err = max(all_errors)
+
     fig, axes = plt.subplots(2, 4, figsize=(16, 8))
     for idx, (backend, U_pred) in enumerate(predictions.items()):
         if idx >= 7: break
         ax = axes[idx // 4, idx % 4]
         err = np.abs(U_pred - U_exact)
-        im = ax.contourf(x_np, y_np, err.T, levels=20, cmap='hot_r')
-        plt.colorbar(im, ax=ax, fraction=0.046)
+        im = ax.contourf(x_np, y_np, err.T, levels=np.linspace(0, vmax_err, 21), cmap='hot_r')
         l2 = np.linalg.norm(U_pred - U_exact) / (np.linalg.norm(U_exact) + 1e-12)
-        ax.set_title(f'{BACKEND_LABELS.get(backend, backend)[:12]}\\nL2={l2:.1e}', fontsize=8)
+        ax.set_title(f'{BACKEND_LABELS.get(backend, backend)[:12]}\nL2={l2:.1e}', fontsize=8)
         ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([])
-    # Turn off last panel
+    # Turn off last panel, add shared colorbar
     axes[1, 3].axis('off')
+    fig.colorbar(im, ax=axes.ravel().tolist(), fraction=0.02, pad=0.02)
     plt.suptitle('2D Poisson — Pointwise Error |u_pred - u_exact|', fontsize=13)
     plt.tight_layout()
     save_fig(fig, out_dir, "error_field")
 
+    # --- Exact solution standalone figure ---
+    fig, ax = plt.subplots(figsize=(6, 5))
+    im = ax.contourf(x_np, y_np, U_exact.T, levels=30, cmap='RdBu_r')
+    plt.colorbar(im, ax=ax)
+    ax.set_title('Exact: u(x,y)'); ax.set_aspect('equal')
+    ax.set_xlabel('x'); ax.set_ylabel('y')
+    plt.suptitle(f'{physics.CASE_NAME.replace("_"," ").title()} — Exact Solution', fontsize=12)
+    plt.tight_layout()
+    save_fig(fig, out_dir, "solution_exact")
+
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="Poisson 2D — Loss")
+        plot_loss_curves(histories, out_dir, title="Poisson 2D", mlp_threshold=0.08, cnn_threshold=None)
 
 
 if __name__ == "__main__":

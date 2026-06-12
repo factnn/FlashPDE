@@ -154,6 +154,24 @@ def plot_all(physics, ctx, models, out_dir):
     plt.tight_layout()
     save_fig(fig, out_dir, "error_field")
 
+    # --- Exact solution standalone figure ---
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8))
+    time_indices = [0, Nt // 2, Nt - 1]
+    time_labels_ex = ['t=0', f't={t_np[Nt//2]:.2f}', f't={t_np[-1]:.2f}']
+    for col, (ti, tl) in enumerate(zip(time_indices, time_labels_ex)):
+        speed_ex = np.sqrt(U_exact[ti]**2 + V_exact[ti]**2)
+        im = axes[0, col].contourf(x_np, y_np, speed_ex.T, levels=20, cmap='viridis')
+        plt.colorbar(im, ax=axes[0, col])
+        axes[0, col].set_title(f'Speed (exact) at {tl}')
+        axes[0, col].set_aspect('equal')
+        im2 = axes[1, col].contourf(x_np, y_np, U_exact[ti].T, levels=20, cmap='RdBu_r')
+        plt.colorbar(im2, ax=axes[1, col])
+        axes[1, col].set_title(f'u (exact) at {tl}')
+        axes[1, col].set_aspect('equal')
+    plt.suptitle('TGV 2D — Exact Solution', fontsize=12)
+    plt.tight_layout()
+    save_fig(fig, out_dir, "solution_exact")
+
 
 def plot_from_checkpoints(physics, out_dir, model_dir=None):
     """Load checkpoints and generate plots."""
@@ -184,7 +202,7 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="TGV 2D — Loss")
+        plot_loss_curves(histories, out_dir, title="TGV 2D", mlp_threshold=1e-4, cnn_threshold=3.5e-4)
 
 
 if __name__ == "__main__":

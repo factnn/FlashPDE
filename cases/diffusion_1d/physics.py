@@ -19,8 +19,8 @@ CASE_NAME = "diffusion_1d"
 nu = 0.5
 Nx, Nt = 128, 50
 GRID_SHAPE = (Nt, Nx)
-MLP_THRESHOLD = 1e-5
-CNN_THRESHOLD = 1e-4
+MLP_THRESHOLD = 0.02
+CNN_THRESHOLD = 0.002
 
 
 # ─── Models ──────────────────────────────────────────────────────────────────

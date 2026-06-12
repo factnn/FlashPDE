@@ -89,7 +89,8 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
 
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="Diffusion 1D — Loss")
+        plot_loss_curves(histories, out_dir, title="Diffusion 1D",
+                         mlp_threshold=0.02, cnn_threshold=0.002)
 
 
 if __name__ == "__main__":

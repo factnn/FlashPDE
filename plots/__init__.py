@@ -19,8 +19,8 @@ plt.rcParams.update({
     'axes.titlesize': 13,
     'axes.labelsize': 11,
     'legend.fontsize': 9,
-    'figure.dpi': 150,
-    'savefig.dpi': 150,
+    'figure.dpi': 200,
+    'savefig.dpi': 200,
     'savefig.bbox': 'tight',
 })
 
@@ -112,47 +112,101 @@ def load_loss_histories_from_csv(model_dir, backends=None):
     return histories
 
 
-def plot_loss_curves(histories, out_dir, title="Loss vs Epoch"):
-    """Plot loss convergence curves for multiple backends.
+def plot_loss_curves(histories, out_dir, title="Loss vs Epoch",
+                     mlp_threshold=None, cnn_threshold=None):
+    """Plot loss convergence curves — MLP and CNN as separate figures.
+
+    Each figure has 2 subplots: Loss vs Epoch (left) and Loss vs Time (right).
+    Uses running minimum (best loss so far) for a clean monotonic curve that
+    visually crosses TH at the exact same epoch as the raw T2S metric.
 
     Args:
         histories: dict[backend_name] -> list of (wall_time, epoch, loss)
         out_dir: output directory
-        title: plot title
+        title: plot title prefix
+        mlp_threshold: MLP T2S threshold (horizontal line + x-clip)
+        cnn_threshold: CNN T2S threshold
     """
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
+    def subsample(epochs, times, losses, max_points=2000):
+        """Subsample to reduce plot file size while keeping shape."""
+        if len(epochs) <= max_points:
+            return epochs, times, losses
+        step = len(epochs) // max_points
+        return epochs[::step], times[::step], losses[::step]
 
-    for backend, history in histories.items():
-        if not history:
+    # Split into MLP and CNN groups
+    mlp_hist = {k: v for k, v in histories.items() if 'mlp' in k}
+    cnn_hist = {k: v for k, v in histories.items() if 'cnn' in k}
+
+    for group_name, group_hist, threshold in [
+        ('MLP', mlp_hist, mlp_threshold),
+        ('CNN', cnn_hist, cnn_threshold),
+    ]:
+        if not group_hist:
             continue
-        epochs = [h[1] for h in history]
-        losses = [h[2] for h in history]
-        times = [h[0] for h in history]
-        color = BACKEND_COLORS.get(backend, 'gray')
-        ls = BACKEND_LINESTYLES.get(backend, '-')
-        label = BACKEND_LABELS.get(backend, backend)
+        if threshold is None:
+            continue
 
-        # Loss vs Epoch
-        ax1.plot(epochs, losses, color=color, ls=ls, lw=1.5, label=label)
-        # Loss vs Wall Time
-        ax2.plot(times, losses, color=color, ls=ls, lw=1.5, label=label)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
+        max_t2s_ep = 0
+        max_t2s_time = 0
 
-    ax1.set_xlabel('Epoch')
-    ax1.set_ylabel('Loss')
-    ax1.set_yscale('log')
-    ax1.set_title(f'{title} (vs Epoch)')
-    ax1.legend(loc='upper right', fontsize=8)
-    ax1.grid(True, alpha=0.3)
+        for backend, history in group_hist.items():
+            if not history:
+                continue
+            epochs = np.array([h[1] for h in history], dtype=float)
+            losses = np.array([h[2] for h in history], dtype=float)
+            times = np.array([h[0] for h in history], dtype=float)
 
-    ax2.set_xlabel('Wall Time (s)')
-    ax2.set_ylabel('Loss')
-    ax2.set_yscale('log')
-    ax2.set_title(f'{title} (vs Time)')
-    ax2.legend(loc='upper right', fontsize=8)
-    ax2.grid(True, alpha=0.3)
+            # Running minimum: best loss achieved up to each epoch
+            losses_min = np.minimum.accumulate(losses)
 
-    plt.tight_layout()
-    save_fig(fig, out_dir, "loss_curves")
+            # T2S = first time running min < threshold (same as raw first crossing)
+            reached = np.where(losses_min < threshold)[0]
+            if len(reached) > 0:
+                t2s_ep = int(epochs[reached[0]])
+                t2s_time = times[reached[0]]
+                max_t2s_ep = max(max_t2s_ep, t2s_ep)
+                max_t2s_time = max(max_t2s_time, t2s_time)
+
+            # Subsample for plotting
+            ep_s, tm_s, ls_s = subsample(epochs, times, losses_min)
+
+            color = BACKEND_COLORS.get(backend, 'gray')
+            ls_style = BACKEND_LINESTYLES.get(backend, '-')
+            label = BACKEND_LABELS.get(backend, backend)
+
+            ax1.plot(ep_s, ls_s, color=color, ls=ls_style, lw=1.8, label=label)
+            ax2.plot(tm_s, ls_s, color=color, ls=ls_style, lw=1.8, label=label)
+
+        # Threshold line
+        ax1.axhline(threshold, color='k', ls='--', lw=1, alpha=0.6,
+                    label=f'TH={threshold:.1e}')
+        ax2.axhline(threshold, color='k', ls='--', lw=1, alpha=0.6,
+                    label=f'TH={threshold:.1e}')
+
+        # Clip x-axis to slightly beyond max T2S
+        if max_t2s_ep > 0:
+            ax1.set_xlim(0, max_t2s_ep * 1.3)
+        if max_t2s_time > 0:
+            ax2.set_xlim(0, max_t2s_time * 1.3)
+
+        ax1.set_xlabel('Epoch')
+        ax1.set_ylabel('Best Loss')
+        ax1.set_yscale('log')
+        ax1.set_title(f'{title} — {group_name} (vs Epoch)')
+        ax1.legend(loc='upper right', fontsize=9)
+        ax1.grid(True, alpha=0.3)
+
+        ax2.set_xlabel('Wall Time (s)')
+        ax2.set_ylabel('Best Loss')
+        ax2.set_yscale('log')
+        ax2.set_title(f'{title} — {group_name} (vs Time)')
+        ax2.legend(loc='upper right', fontsize=9)
+        ax2.grid(True, alpha=0.3)
+
+        plt.tight_layout()
+        save_fig(fig, out_dir, f"loss_curves_{group_name.lower()}")
 
 
 # ─── Training Time Bar Chart ─────────────────────────────────────────────────

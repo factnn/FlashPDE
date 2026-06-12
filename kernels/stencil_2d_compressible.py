@@ -342,12 +342,15 @@ def _add_boundary_gradients_euler(U, M, E, Gr, Gm, Ge, grad_r, grad_m, grad_e, d
 # ── PYTORCH AUTOGRAD WRAPPER BOX ─────────────────────────────────────────────
 class _CompressibleEulerTriton(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, Rho, M, E, dx, dt, gamma):
+    def forward(ctx, Rho, M, E, dx, dt, gamma,
+                rho_ic=None, m_ic=None, e_ic=None,
+                ic_weight=0.0, bc_weight=0.0):
         Rho, M, E = Rho.contiguous(), M.contiguous(), E.contiguous()
         Nt, Nx = Rho.shape
         N_total = (Nt - 2) * (Nx - 2)
+        device = Rho.device
 
-        res_rho = torch.empty(N_total, device=Rho.device, dtype=Rho.dtype)
+        res_rho = torch.empty(N_total, device=device, dtype=Rho.dtype)
         res_m   = torch.empty_like(res_rho)
         res_e   = torch.empty_like(res_rho)
 
@@ -358,22 +361,60 @@ class _CompressibleEulerTriton(torch.autograd.Function):
             Nt, Nx, dx, dt, gamma
         )
 
-        ctx.save_for_backward(Rho, M, E)
+        pde_loss = (res_rho**2 + res_m**2 + res_e**2).mean()
+
+        # IC loss: MSE at t=0 for 3 fields
+        has_ic = ic_weight > 0 and rho_ic is not None
+        has_bc = bc_weight > 0
+
+        if has_ic:
+            ic_loss = ic_weight * (
+                ((Rho[0] - rho_ic)**2).mean() +
+                ((M[0] - m_ic)**2).mean() +
+                ((E[0] - e_ic)**2).mean()
+            )
+        else:
+            ic_loss = torch.tensor(0.0, device=device)
+
+        # BC loss: zero-gradient at x=0 and x=Nx-1
+        if has_bc:
+            bc_loss = bc_weight * (
+                ((Rho[:, 0] - Rho[:, 1])**2 + (Rho[:, -1] - Rho[:, -2])**2).mean() +
+                ((M[:, 0] - M[:, 1])**2 + (M[:, -1] - M[:, -2])**2).mean() +
+                ((E[:, 0] - E[:, 1])**2 + (E[:, -1] - E[:, -2])**2).mean()
+            )
+        else:
+            bc_loss = torch.tensor(0.0, device=device)
+
+        ctx.save_for_backward(Rho, M, E,
+            rho_ic if has_ic else torch.empty(0),
+            m_ic if has_ic else torch.empty(0),
+            e_ic if has_ic else torch.empty(0))
         ctx.res_rho, ctx.res_m, ctx.res_e = res_rho, res_m, res_e
         ctx.dx, ctx.dt, ctx.gamma = dx, dt, gamma
+        ctx.ic_weight, ctx.bc_weight = ic_weight, bc_weight
+        ctx.has_ic, ctx.has_bc = has_ic, has_bc
+        ctx.Nt, ctx.Nx = Nt, Nx
+        ctx.N_total = N_total
 
-        return (res_rho**2 + res_m**2 + res_e**2).mean()
+        return pde_loss + ic_loss + bc_loss
 
     @staticmethod
     def backward(ctx, grad_output):
-        Rho, M, E = ctx.saved_tensors
+        Rho, M, E, rho_ic, m_ic, e_ic = ctx.saved_tensors
         res_rho, res_m, res_e = ctx.res_rho, ctx.res_m, ctx.res_e
         dx, dt, gamma = ctx.dx, ctx.dt, ctx.gamma
-        Nt, Nx = Rho.shape
-        N_total = res_rho.numel()
+        ic_weight, bc_weight = ctx.ic_weight, ctx.bc_weight
+        has_ic, has_bc = ctx.has_ic, ctx.has_bc
+        Nt, Nx = ctx.Nt, ctx.Nx
+        N_total = ctx.N_total
+        go = grad_output
 
-        scale = (2.0 / N_total) * grad_output
-        Gr_flat, Gm_flat, Ge_flat = res_rho * scale, res_m * scale, res_e * scale
+        # PDE gradients (existing)
+        pde_scale = (2.0 / N_total) * go
+        Gr_flat = res_rho * pde_scale
+        Gm_flat = res_m   * pde_scale
+        Ge_flat = res_e   * pde_scale
 
         grad_rho = torch.zeros_like(Rho)
         grad_m   = torch.zeros_like(M)
@@ -387,7 +428,7 @@ class _CompressibleEulerTriton(torch.autograd.Function):
             Nt, Nx, dx, dt, gamma
         )
 
-        # Boundary gradients (fused Triton kernel instead of PyTorch slicing)
+        # PDE boundary gradients (fused Triton kernel)
         Ni_nx = Nx - 2
         Ni_nt = Nt - 2
         N_boundary = 2 * Ni_nx + 2 * Ni_nt
@@ -400,11 +441,46 @@ class _CompressibleEulerTriton(torch.autograd.Function):
             Ni_nx, Ni_nt, N_boundary, BLOCK_B
         )
 
-        return grad_rho, grad_m, grad_e, None, None, None
+        # IC gradients: d/d_rho[0] = 2*ic_weight*(rho[0]-rho_ic)/Nx
+        if has_ic:
+            ic_scale = 2.0 * ic_weight * go / Nx
+            grad_rho[0] += ic_scale * (Rho[0] - rho_ic)
+            grad_m[0]   += ic_scale * (M[0] - m_ic)
+            grad_e[0]   += ic_scale * (E[0] - e_ic)
+
+        # BC gradients: d/d(left) = 2*(left-right)/(2*Nt), d/d(right) = -2*(left-right)/(2*Nt)
+        if has_bc:
+            bc_scale = bc_weight * go / Nt  # 2 * weight / (2*Nt) = weight / Nt
+            # Left boundary (x=0 vs x=1)
+            d_r_l = Rho[:, 0] - Rho[:, 1]
+            d_m_l = M[:, 0] - M[:, 1]
+            d_e_l = E[:, 0] - E[:, 1]
+            grad_rho[:, 0] += bc_scale * d_r_l
+            grad_rho[:, 1] -= bc_scale * d_r_l
+            grad_m[:, 0]   += bc_scale * d_m_l
+            grad_m[:, 1]   -= bc_scale * d_m_l
+            grad_e[:, 0]   += bc_scale * d_e_l
+            grad_e[:, 1]   -= bc_scale * d_e_l
+            # Right boundary (x=Nx-1 vs x=Nx-2)
+            d_r_r = Rho[:, -1] - Rho[:, -2]
+            d_m_r = M[:, -1] - M[:, -2]
+            d_e_r = E[:, -1] - E[:, -2]
+            grad_rho[:, -1] += bc_scale * d_r_r
+            grad_rho[:, -2] -= bc_scale * d_r_r
+            grad_m[:, -1]   += bc_scale * d_m_r
+            grad_m[:, -2]   -= bc_scale * d_m_r
+            grad_e[:, -1]   += bc_scale * d_e_r
+            grad_e[:, -2]   -= bc_scale * d_e_r
+
+        return grad_rho, grad_m, grad_e, None, None, None, None, None, None, None, None
 
 
-def compressible_sod_residual_triton(Rho, M, E, dx, dt, gamma=1.4):
-    return _CompressibleEulerTriton.apply(Rho, M, E, dx, dt, gamma)
+def compressible_sod_residual_triton(Rho, M, E, dx, dt, gamma=1.4,
+                                      rho_ic=None, m_ic=None, e_ic=None,
+                                      ic_weight=0.0, bc_weight=0.0):
+    return _CompressibleEulerTriton.apply(Rho, M, E, dx, dt, gamma,
+                                           rho_ic, m_ic, e_ic,
+                                           ic_weight, bc_weight)
 
 
 # ── UNIT GRADIENT CONVERGENCE TESTS ─────────────────────────────────────────

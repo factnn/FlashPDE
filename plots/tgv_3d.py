@@ -177,7 +177,7 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="TGV 3D — Loss")
+        plot_loss_curves(histories, out_dir, title="TGV 3D", mlp_threshold=4e-3, cnn_threshold=None)
 
 
 if __name__ == "__main__":

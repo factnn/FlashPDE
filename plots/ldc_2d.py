@@ -108,6 +108,29 @@ def plot_all(physics, ctx, models, out_dir):
     plt.tight_layout()
     save_fig(fig, out_dir, "speed_comparison")
 
+    # --- Numerical reference solution (SIMPLE solver) ---
+    print("  Running SIMPLE solver for LDC 2D reference...")
+    from solvers.ldc_2d import solve as ldc_solve
+    U_num, V_num, P_num, x_num, y_num = ldc_solve(Nx=len(x_np), Ny=len(y_np), nu=physics.nu)
+    speed_num = np.sqrt(U_num**2 + V_num**2)
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    im = axes[0].contourf(x_np, y_np, speed_num.T, levels=20, cmap='viridis')
+    plt.colorbar(im, ax=axes[0]); axes[0].set_title('Speed — FDM (SIMPLE)')
+    axes[0].set_aspect('equal'); axes[0].set_xlabel('x'); axes[0].set_ylabel('y')
+    im2 = axes[1].contourf(x_np, y_np, U_num.T, levels=20, cmap='RdBu_r')
+    plt.colorbar(im2, ax=axes[1]); axes[1].set_title('u — FDM (SIMPLE)')
+    axes[1].set_aspect('equal'); axes[1].set_xlabel('x'); axes[1].set_ylabel('y')
+    # Centerline vs Ghia
+    u_center_num = U_num[Nx // 2, :]
+    axes[2].plot(u_center_num, y_np, 'b-', lw=2, label='FDM (SIMPLE)')
+    axes[2].plot(physics.GHIA_U, physics.GHIA_Y, 'ro', ms=5, label='Ghia Re=100')
+    axes[2].set_xlabel('u'); axes[2].set_ylabel('y')
+    axes[2].set_title('Centerline u (x=0.5)'); axes[2].legend(); axes[2].grid(True, alpha=0.3)
+    plt.suptitle('LDC 2D — FDM Reference (SIMPLE)', fontsize=12)
+    plt.tight_layout()
+    save_fig(fig, out_dir, "solution_numerical")
+
 
 def plot_from_checkpoints(physics, out_dir, model_dir=None):
     """Load checkpoints and generate plots."""
@@ -138,7 +161,7 @@ def plot_from_checkpoints(physics, out_dir, model_dir=None):
     # Loss curves from CSV
     histories = load_loss_histories_from_csv(model_dir)
     if histories:
-        plot_loss_curves(histories, out_dir, title="LDC 2D — Loss")
+        plot_loss_curves(histories, out_dir, title="LDC 2D", mlp_threshold=0.08, cnn_threshold=0.08)
 
 
 if __name__ == "__main__":

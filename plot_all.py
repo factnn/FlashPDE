@@ -14,8 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
 
-# Model checkpoints live in triton_accelerate/output (shared data dir)
-MODEL_ROOT = ROOT.parent / "triton_accelerate" / "output"
+# Model checkpoints live in PhysNN-Triton/output (local output dir)
+MODEL_ROOT = ROOT / "output"
 
 ALL_CASES = [
     "burgers_1d_steady", "burgers_1d_unsteady",

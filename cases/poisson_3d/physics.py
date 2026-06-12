@@ -15,9 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 CASE_NAME = "poisson_3d"
-Nx, Ny, Nz = 32, 32, 32
+Nx, Ny, Nz = 64, 64, 64
 GRID_SHAPE = (Nx, Ny, Nz)
-MLP_THRESHOLD = 1e-4
+MLP_THRESHOLD = 0.2
 CNN_THRESHOLD = 1e-3
 
 

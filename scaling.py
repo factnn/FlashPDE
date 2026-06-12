@@ -56,6 +56,22 @@ SCALING_GRIDS = {
     ],
     "poisson_2d": [32, 64, 128, 256, 512, 1024, 2048, 4096],
     "poisson_3d": [16, 32, 48, 64, 96, 128, 160, 192, 256],
+    "heat_2d": [
+        (10, 32), (20, 64), (20, 128), (50, 128), (50, 256),
+        (100, 256), (200, 256), (100, 512), (200, 512),
+    ],
+    "wave_2d": [
+        (10, 32), (20, 64), (20, 128), (50, 128), (50, 256),
+        (100, 256), (200, 256), (100, 512), (200, 512),
+    ],
+    "heat_3d": [
+        (5, 16), (10, 32), (10, 48), (10, 64), (10, 96),
+        (20, 64), (20, 96), (20, 128), (40, 96),
+    ],
+    "allen_cahn": [
+        (50, 256), (100, 512), (200, 1024), (500, 1024),
+        (1000, 1024), (1000, 2048), (2000, 2048), (4000, 2048),
+    ],
 }
 
 
@@ -121,6 +137,15 @@ def make_random_fields(case_name, size, device="cuda", dtype=torch.float32):
     elif case_name == "poisson_3d":
         N = size
         return (torch.randn(N, N, N, device=device, dtype=dtype).requires_grad_(True),)
+    elif case_name in ("heat_2d", "wave_2d"):
+        Nt, N = size
+        return (torch.randn(Nt, N, N, device=device, dtype=dtype).requires_grad_(True),)
+    elif case_name == "heat_3d":
+        Nt, N = size
+        return (torch.randn(Nt, N, N, N, device=device, dtype=dtype).requires_grad_(True),)
+    elif case_name == "allen_cahn":
+        Nt, Nx = size
+        return (torch.randn(Nt, Nx, device=device, dtype=dtype).requires_grad_(True),)
 
 
 def get_kernel_fns(case_name):
@@ -328,6 +353,71 @@ def get_kernel_fns(case_name):
             return (d, d, d)
         return pt_fn, tr_fn, spacing_fn
 
+    elif case_name == "heat_2d":
+        from kernels.stencil_2d_transport import advdiff_residual_triton
+        alpha = 0.05
+        def pt_fn(fields, spacings):
+            U = fields[0]; dx, dy, dt = spacings
+            from cases.heat_2d.physics import _pde_residual_fd
+            return _pde_residual_fd(U, dx, dy, dt)
+        def tr_fn(fields, spacings):
+            U = fields[0]; dx, dy, dt = spacings
+            return advdiff_residual_triton(U, dx, dy, dt, 0.0, 0.0, alpha)
+        def spacing_fn(size):
+            Nt, N = size
+            return (np.pi/N, np.pi/N, 1.0/(Nt-1))
+        return pt_fn, tr_fn, spacing_fn
+
+    elif case_name == "wave_2d":
+        from kernels.stencil_2d_wave import wave2d_residual_triton
+        c = 1.0
+        def pt_fn(fields, spacings):
+            U = fields[0]; dx, dy, dt = spacings
+            from cases.wave_2d.physics import _pde_residual_fd
+            return _pde_residual_fd(U, dx, dy, dt)
+        def tr_fn(fields, spacings):
+            U = fields[0]; dx, dy, dt = spacings
+            return wave2d_residual_triton(U, dx, dy, dt, c)
+        def spacing_fn(size):
+            Nt, N = size
+            return (np.pi/N, np.pi/N, 1.0/(Nt-1))
+        return pt_fn, tr_fn, spacing_fn
+
+    elif case_name == "heat_3d":
+        from kernels.stencil_3d_heat import heat3d_residual_triton
+        alpha = 0.05
+        def pt_fn(fields, spacings):
+            U = fields[0]; dx, dy, dz, dt = spacings
+            from cases.heat_3d.physics import _pde_residual_fd
+            return _pde_residual_fd(U, dx, dy, dz, dt)
+        def tr_fn(fields, spacings):
+            U = fields[0]; dx, dy, dz, dt = spacings
+            return heat3d_residual_triton(U, dx, dy, dz, dt, alpha)
+        def spacing_fn(size):
+            Nt, N = size
+            d = np.pi/N; dt = 1.0/(Nt-1)
+            return (d, d, d, dt)
+        return pt_fn, tr_fn, spacing_fn
+
+    elif case_name == "allen_cahn":
+        from kernels.stencil_2d_allencahn import allencahn_residual_triton
+        eps_ac = 0.01
+        def pt_fn(fields, spacings):
+            U = fields[0]; dx, dt = spacings
+            # For scaling, use zero forcing (just profile kernel speed)
+            F = torch.zeros_like(U)
+            return ((U[2:,1:-1]-U[:-2,1:-1])/(2*dt)
+                    - eps_ac*(U[1:-1,2:]-2*U[1:-1,1:-1]+U[1:-1,:-2])/dx**2
+                    - U[1:-1,1:-1] + U[1:-1,1:-1]**3 - F[1:-1,1:-1]).pow(2).mean()
+        def tr_fn(fields, spacings):
+            U = fields[0]; dx, dt = spacings
+            F = torch.zeros_like(U)
+            return allencahn_residual_triton(U, F, dx, dt, eps_ac)
+        def spacing_fn(size):
+            Nt, Nx = size
+            return (2.0/(Nx-1), 1.0/(Nt-1))
+        return pt_fn, tr_fn, spacing_fn
+
 
 def run_scaling(case_name, device="cuda"):
     """Run scaling experiment for one case."""
@@ -343,15 +433,15 @@ def run_scaling(case_name, device="cuda"):
         # Compute total points
         if isinstance(size, int):
             n_points = size if case_name == "burgers_1d_steady" else size**2
-            if case_name == "ldc_3d":
+            if case_name in ("ldc_3d", "poisson_3d"):
                 n_points = size**3
             label = str(size)
         else:
             if len(size) == 2:
                 n_points = size[0] * size[1]
-                if case_name in ("tgv_2d", "transport_2d"):
+                if case_name in ("tgv_2d", "transport_2d", "diffusion_2d", "heat_2d", "wave_2d"):
                     n_points = size[0] * size[1] * size[1]
-                elif case_name == "tgv_3d":
+                elif case_name in ("tgv_3d", "tgv_3d_smooth", "heat_3d"):
                     n_points = size[0] * size[1]**3
             label = f"{size[0]}x{size[1]}"
 
