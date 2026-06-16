@@ -11,25 +11,25 @@ Pure PDE residual computation on random fields. No model forward/backward — is
 | Case | Grid | PyTorch FD (ms) | Triton (ms) | Fwd Speedup | Bwd Speedup | **Total Speedup** |
 |------|------|:-:|:-:|:-:|:-:|:-:|
 | burgers_1d_steady | 256 | 0.98 | 0.59 | 1.41x | 1.75x | **1.68x** |
-| burgers_1d_unsteady | 1024×100 | 1.71 | 1.14 | 1.59x | 1.47x | **1.49x** |
+| burgers_1d_unsteady | 1024×100 | 1.67 | 0.84 | 1.73x | 2.08x | **1.99x** |
 | ldc_2d | 128×128 | 4.42 | 1.67 | 2.87x | 2.59x | **2.65x** |
 | ldc_3d | 48³ | 11.05 | 3.20 | 2.95x | 3.62x | **3.45x** |
-| transport_2d | 64×64×20 | 2.36 | 1.17 | 1.68x | 2.10x | **2.01x** |
-| tgv_2d | 64×64×20 | 6.55 | 3.11 | 2.33x | 2.05x | **2.11x** |
-| tgv_3d | 32³×10 | 13.87 | 5.52 | 2.99x | 2.41x | **2.51x** |
+| transport_2d | 64×64×20 | 2.57 | 0.92 | 2.58x | 2.87x | **2.80x** |
+| tgv_2d | 64×64×20 | 6.53 | 1.96 | 2.45x | 3.68x | **3.33x** |
+| tgv_3d | 32³×10 | 14.27 | 3.33 | 3.26x | 4.76x | **4.28x** |
 | sod_1d | 1000×200 | 3.43 | 1.49 | 1.56x | 2.90x | **2.30x** |
 | diffusion_1d | 128×50 | 1.48 | 1.10 | 4.19x | 0.87x | **1.35x** |
 | diffusion_2d | 64×64×20 | 2.19 | 1.32 | 2.86x | 1.37x | **1.66x** |
 | heat_2d | 64×64×20 | 1.34 | 0.75 | 1.44x | 1.86x | **1.77x** |
 | wave_2d | 64×64×20 | 2.32 | 1.51 | 1.76x | 1.49x | **1.54x** |
-| poisson_2d | 64×64 | 0.87 | 0.52 | 1.10x | 1.78x | **1.15x** |
+| poisson_2d | 64×64 | 1.35 | 0.86 | 1.15x | 1.74x | **1.57x** |
 | poisson_3d | 64³ | 2.20 | 0.97 | 1.98x | 2.36x | **2.27x** |
 | tgv_3d_smooth | 32³×10 | 14.27 | 6.22 | 2.98x | 2.17x | **2.29x** |
 
 **Key findings**:
 - Forward speedup: 1.4x (1D) → 2.7x (2D) → 3.1x (3D)
 - Backward speedup: 1.5–2.4x (adjoint kernel vs autograd-traced FD)
-- Largest gain on 3D TGV: **2.51x total** (most stencil ops to fuse)
+- Largest gain on 3D TGV: **4.28x total** (most stencil ops to fuse, boundary fusion benefit largest in 3D)
 - All kernels use `@triton.autotune` with BLOCK in [64, 128, 256, 512]
 
 ### Gradient Alignment Verification
