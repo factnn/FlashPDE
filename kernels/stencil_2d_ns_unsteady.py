@@ -250,51 +250,120 @@ class _NS2DTriton(torch.autograd.Function):
         return grad_u, grad_v, grad_p, None, None, None, None
 
 
-def _add_boundary_gradients(U, V, Gu, Gv, Gdiv, grad_u, grad_v, grad_p, dx, dy, dt, nu_val):
-    """Add gradient contributions for boundary points not covered by ns2d_bwd_kernel."""
-    Nt, Nx, Ny = U.shape
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def ns2d_boundary_kernel(
+    U_ptr, V_ptr,
+    Gu_ptr, Gv_ptr, Gdiv_ptr,
+    gradU_ptr, gradV_ptr, gradP_ptr,
+    Nt: tl.constexpr, Nx: tl.constexpr, Ny: tl.constexpr,
+    dx: tl.constexpr, dy: tl.constexpr, dt: tl.constexpr, nu_val: tl.constexpr,
+    Nxy: tl.constexpr, Nty: tl.constexpr, Ntx: tl.constexpr,
+    N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary kernel for tgv_2d: 2 time + 4 spatial + P in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
     inv_2dx = 1.0/(2.0*dx); inv_2dy = 1.0/(2.0*dy); inv_2dt = 1.0/(2.0*dt)
     inv_dx2 = 1.0/(dx*dx); inv_dy2 = 1.0/(dy*dy)
+    Nt2 = Nt-2; Nx2 = Nx-2; Ny2 = Ny-2
 
-    # t=0: u_tm in res[0], dRes/du_tm = -1/(2dt)
-    grad_u[0, 1:-1, 1:-1] += -Gu[0] * inv_2dt
-    grad_v[0, 1:-1, 1:-1] += -Gv[0] * inv_2dt
+    is_t0 = idx < Nxy
+    is_t1 = (idx >= Nxy) & (idx < 2*Nxy)
+    is_x0 = (idx >= 2*Nxy) & (idx < 2*Nxy + Nty)
+    is_x1 = (idx >= 2*Nxy + Nty) & (idx < 2*Nxy + 2*Nty)
+    is_y0 = (idx >= 2*Nxy + 2*Nty) & (idx < 2*Nxy + 2*Nty + Ntx)
+    is_y1 = mask & ~(is_t0 | is_t1 | is_x0 | is_x1 | is_y0)
 
-    # t=Nt-1: u_tp in res[Nt-3], dRes/du_tp = +1/(2dt)
-    grad_u[Nt-1, 1:-1, 1:-1] += Gu[Nt-3] * inv_2dt
-    grad_v[Nt-1, 1:-1, 1:-1] += Gv[Nt-3] * inv_2dt
+    sx = Nx * Ny; sy = Ny
 
-    # x=0: u_l in res[:,0], dRes/du_l = -u_c/(2dx) - nu/dx^2
-    # For res_u: u_c is U[1:-1,1,1:-1]; for res_v: u_c*v_x uses u_c from res_v which is U[1:-1,1,1:-1]
-    grad_u[1:-1, 0, 1:-1] += -Gu[:, 0] * (U[1:-1, 1, 1:-1] * inv_2dx + nu_val * inv_dx2)
-    grad_v[1:-1, 0, 1:-1] += -Gv[:, 0] * (U[1:-1, 1, 1:-1] * inv_2dx + nu_val * inv_dx2)
-    grad_u[1:-1, 0, 1:-1] += -Gdiv[:, 0] * inv_2dx  # div adjoint: -Gdiv/(2dx) for u_l
+    # t=0
+    lo = idx; ix=lo//Ny2; iy=lo%Ny2
+    tg = 0*Nx2*Ny2 + ix*Ny2 + iy
+    td = (ix+1)*sy + (iy+1)
+    m = mask & is_t0
+    gu = tl.load(Gu_ptr+tg,mask=m,other=0.0); gv = tl.load(Gv_ptr+tg,mask=m,other=0.0)
+    tl.store(gradU_ptr+td, -gu*inv_2dt, mask=m); tl.store(gradV_ptr+td, -gv*inv_2dt, mask=m)
 
-    # x=Nx-1: u_r in res[:,Nx-3], dRes/du_r = +u_c/(2dx) - nu/dx^2
-    grad_u[1:-1, Nx-1, 1:-1] += Gu[:, Nx-3] * (U[1:-1, Nx-2, 1:-1] * inv_2dx - nu_val * inv_dx2)
-    grad_v[1:-1, Nx-1, 1:-1] += Gv[:, Nx-3] * (U[1:-1, Nx-2, 1:-1] * inv_2dx - nu_val * inv_dx2)
-    grad_u[1:-1, Nx-1, 1:-1] += Gdiv[:, Nx-3] * inv_2dx
+    # t=Nt-1
+    lo = idx-Nxy; ix=lo//Ny2; iy=lo%Ny2
+    tg = (Nt2-1)*Nx2*Ny2 + ix*Ny2 + iy
+    td = (Nt-1)*sx + (ix+1)*sy + (iy+1)
+    m=mask&is_t1
+    gu=tl.load(Gu_ptr+tg,mask=m,other=0.0); gv=tl.load(Gv_ptr+tg,mask=m,other=0.0)
+    tl.store(gradU_ptr+td, gu*inv_2dt, mask=m); tl.store(gradV_ptr+td, gv*inv_2dt, mask=m)
 
-    # y=0: u_ym in res[:,:,0], dRes/du_ym = -v_c/(2dy) - nu/dy^2
-    # Note: res_u = ... + v_c*u_y, dRes_u/du_ym = -v_c/(2dy); res_v = ... + v_c*v_y, dRes_v/dv_ym = -v_c/(2dy)
-    grad_u[1:-1, 1:-1, 0] += -Gu[:, :, 0] * (V[1:-1, 1:-1, 1] * inv_2dy + nu_val * inv_dy2)
-    grad_v[1:-1, 1:-1, 0] += -Gv[:, :, 0] * (V[1:-1, 1:-1, 1] * inv_2dy + nu_val * inv_dy2)
-    grad_v[1:-1, 1:-1, 0] += -Gdiv[:, :, 0] * inv_2dy
+    # x=0
+    lo = idx-2*Nxy; it=lo//Ny2; iy=lo%Ny2
+    xg = it*Nx2*Ny2 + 0*Ny2 + iy
+    xd = (it+1)*sx + 0*sy + (iy+1)
+    xu = (it+1)*sx + 1*sy + (iy+1)
+    m=mask&is_x0
+    gu=tl.load(Gu_ptr+xg,mask=m,other=0.0); gv=tl.load(Gv_ptr+xg,mask=m,other=0.0); gd=tl.load(Gdiv_ptr+xg,mask=m,other=0.0)
+    uc=tl.load(U_ptr+xu,mask=m,other=0.0)
+    tl.store(gradU_ptr+xd, -gu*(uc*inv_2dx+nu_val*inv_dx2)-gd*inv_2dx, mask=m)
+    tl.store(gradV_ptr+xd, -gv*(uc*inv_2dx+nu_val*inv_dx2), mask=m)
+    tl.store(gradP_ptr+xd, -gu*inv_2dx, mask=m)
 
-    # y=Ny-1: u_yp in res[:,:,Ny-3], dRes/du_yp = +v_c/(2dy) - nu/dy^2
-    grad_u[1:-1, 1:-1, Ny-1] += Gu[:, :, Ny-3] * (V[1:-1, 1:-1, Ny-2] * inv_2dy - nu_val * inv_dy2)
-    grad_v[1:-1, 1:-1, Ny-1] += Gv[:, :, Ny-3] * (V[1:-1, 1:-1, Ny-2] * inv_2dy - nu_val * inv_dy2)
-    grad_v[1:-1, 1:-1, Ny-1] += Gdiv[:, :, Ny-3] * inv_2dy
+    # x=Nx-1
+    lo = idx-2*Nxy-Nty; it=lo//Ny2; iy=lo%Ny2
+    xg=it*Nx2*Ny2+(Nx2-1)*Ny2+iy
+    xd=(it+1)*sx+(Nx-1)*sy+(iy+1); xu=(it+1)*sx+(Nx-2)*sy+(iy+1)
+    m=mask&is_x1
+    gu=tl.load(Gu_ptr+xg,mask=m,other=0.0); gv=tl.load(Gv_ptr+xg,mask=m,other=0.0); gd=tl.load(Gdiv_ptr+xg,mask=m,other=0.0)
+    uc=tl.load(U_ptr+xu,mask=m,other=0.0)
+    tl.store(gradU_ptr+xd, gu*(uc*inv_2dx-nu_val*inv_dx2)+gd*inv_2dx, mask=m)
+    tl.store(gradV_ptr+xd, gv*(uc*inv_2dx-nu_val*inv_dx2), mask=m)
+    tl.store(gradP_ptr+xd, gu*inv_2dx, mask=m)
 
-    # P boundaries: p_x/p_y adjoint
-    # P[i,0,k] is p_xm of res[i-1,0,k-1]: -Gu[:,0]/(2dx)
-    grad_p[1:-1, 0, 1:-1] += -Gu[:, 0] * inv_2dx
-    # P[i,Nx-1,k] is p_xp of res[i-1,Nx-3,k-1]: +Gu[:,Nx-3]/(2dx)
-    grad_p[1:-1, Nx-1, 1:-1] += Gu[:, Nx-3] * inv_2dx
-    # P[i,j,0] is p_ym of res[i-1,j-1,0]: -Gv[:,:,0]/(2dy)
-    grad_p[1:-1, 1:-1, 0] += -Gv[:, :, 0] * inv_2dy
-    # P[i,j,Ny-1] is p_yp of res[i-1,j-1,Ny-3]: +Gv[:,:,Ny-3]/(2dy)
-    grad_p[1:-1, 1:-1, Ny-1] += Gv[:, :, Ny-3] * inv_2dy
+    # y=0
+    lo = idx-2*Nxy-2*Nty; it=lo//Nx2; ix=lo%Nx2
+    yg=it*Nx2*Ny2+ix*Ny2+0
+    yd=(it+1)*sx+(ix+1)*sy+0; yv=(it+1)*sx+(ix+1)*sy+1
+    m=mask&is_y0
+    gu=tl.load(Gu_ptr+yg,mask=m,other=0.0); gv=tl.load(Gv_ptr+yg,mask=m,other=0.0); gd=tl.load(Gdiv_ptr+yg,mask=m,other=0.0)
+    vc=tl.load(V_ptr+yv,mask=m,other=0.0)
+    tl.store(gradU_ptr+yd, -gu*(vc*inv_2dy+nu_val*inv_dy2), mask=m)
+    tl.store(gradV_ptr+yd, -gv*(vc*inv_2dy+nu_val*inv_dy2)-gd*inv_2dy, mask=m)
+    tl.store(gradP_ptr+yd, -gv*inv_2dy, mask=m)
+
+    # y=Ny-1
+    lo = idx-2*Nxy-2*Nty-Ntx; it=lo//Nx2; ix=lo%Nx2
+    yg=it*Nx2*Ny2+ix*Ny2+(Ny2-1)
+    yd=(it+1)*sx+(ix+1)*sy+(Ny-1); yv=(it+1)*sx+(ix+1)*sy+(Ny-2)
+    m=mask&is_y1
+    gu=tl.load(Gu_ptr+yg,mask=m,other=0.0); gv=tl.load(Gv_ptr+yg,mask=m,other=0.0); gd=tl.load(Gdiv_ptr+yg,mask=m,other=0.0)
+    vc=tl.load(V_ptr+yv,mask=m,other=0.0)
+    tl.store(gradU_ptr+yd, gu*(vc*inv_2dy-nu_val*inv_dy2), mask=m)
+    tl.store(gradV_ptr+yd, gv*(vc*inv_2dy-nu_val*inv_dy2)+gd*inv_2dy, mask=m)
+    tl.store(gradP_ptr+yd, gv*inv_2dy, mask=m)
+
+
+def _add_boundary_gradients(U, V, Gu, Gv, Gdiv, grad_u, grad_v, grad_p, dx, dy, dt, nu_val):
+    """Fused Triton boundary kernel: 2 time + 4 spatial + P in 1 launch."""
+    Nt, Nx, Ny = U.shape
+    Nt2, Nx2, Ny2 = Nt-2, Nx-2, Ny-2
+    Nxy = Nx2 * Ny2   # spatial plane at one time step
+    Nty = Nt2 * Ny2   # x-edge points
+    Ntx = Nt2 * Nx2   # y-edge points
+    N_total = 2*Nxy + 2*Nty + 2*Ntx
+
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    ns2d_boundary_kernel[grid](
+        U, V, Gu, Gv, Gdiv, grad_u, grad_v, grad_p,
+        Nt, Nx, Ny, float(dx), float(dy), float(dt), float(nu_val),
+        Nxy, Nty, Ntx, N_total,
+    )
 
 
 def ns2d_residual_triton(U, V, P, dx, dy, dt, nu):

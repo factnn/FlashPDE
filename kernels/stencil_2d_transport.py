@@ -155,29 +155,111 @@ def advdiff_bwd_kernel(
 
 
 # ── Boundary gradient fix ──────────────────────────────────────────────────
-def _add_boundary_gradients_advdiff(C, G, grad_c, dx, dy, dt, nu_val, u0_val, v0_val):
-    """Add gradient contributions for boundary faces."""
-    Nt, Nx, Ny = C.shape
-    inv_2dx = 1.0/(2.0*dx); inv_2dy = 1.0/(2.0*dy); inv_2dt = 1.0/(2.0*dt)
-    inv_dx2 = 1.0/(dx*dx); inv_dy2 = 1.0/(dy*dy)
-    i = slice(1, -1)
-    G4 = G.reshape(Nt - 2, Nx - 2, Ny - 2)
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def transport_boundary_kernel(
+    C_ptr, G_ptr, gradC_ptr,
+    Nt: tl.constexpr, Nx: tl.constexpr, Ny: tl.constexpr,
+    dx: tl.constexpr, dy: tl.constexpr, dt: tl.constexpr,
+    nu_val: tl.constexpr, u0_val: tl.constexpr, v0_val: tl.constexpr,
+    Nxy: tl.constexpr, N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary gradient kernel: 2 time + 4 spatial edges in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
 
-    # t=0 / t=Nt-1
-    grad_c[0, i, i] += -G4[0] * inv_2dt
-    grad_c[Nt-1, i, i] += G4[Nt-3] * inv_2dt
+    inv_2dt = 1.0 / (2.0 * dt); inv_2dx = 1.0 / (2.0 * dx); inv_2dy = 1.0 / (2.0 * dy)
+    inv_dx2 = 1.0 / (dx * dx); inv_dy2 = 1.0 / (dy * dy)
 
-    # x=0: c is c_xm of res at xg=0 -> -u0*G/(2dx) - nu*G/dx²
-    grad_c[i, 0, i] += -G4[:, 0] * (u0_val * inv_2dx + nu_val * inv_dx2)
+    Nt2 = Nt - 2; Nx2 = Nx - 2; Ny2 = Ny - 2
+    NxNy2 = Nx2 * Ny2  # spatial plane size of G
 
-    # x=Nx-1: c is c_xp of res at xg=Nx-3 -> +u0*G/(2dx) - nu*G/dx²
-    grad_c[i, Nx-1, i] += G4[:, Nx-3] * (u0_val * inv_2dx - nu_val * inv_dx2)
+    # 2 time + 4 spatial edges
+    is_t0   = idx < Nxy
+    is_t1   = (idx >= Nxy) & (idx < 2 * Nxy)
+    is_x0   = (idx >= 2 * Nxy) & (idx < 2 * Nxy + Nt2 * Ny2)
+    is_x1   = (idx >= 2 * Nxy + Nt2 * Ny2) & (idx < 2 * Nxy + 2 * Nt2 * Ny2)
+    is_y0   = (idx >= 2 * Nxy + 2 * Nt2 * Ny2) & (idx < 2 * Nxy + 2 * Nt2 * Ny2 + Nt2 * Nx2)
+    # remainder is y=Ny-1
+
+    # t=0
+    lo_t0 = idx
+    t0_ix = lo_t0 // Ny2; t0_iy = lo_t0 % Ny2
+    t0_g = 0 * NxNy2 + (t0_ix) * Ny2 + t0_iy
+    t0_d = 0 * Nx * Ny + (t0_ix + 1) * Ny + (t0_iy + 1)
+    m_t0 = mask & is_t0
+    gt0 = tl.load(G_ptr + t0_g, mask=m_t0, other=0.0)
+    tl.store(gradC_ptr + t0_d, -gt0 * inv_2dt, mask=m_t0)
+
+    # t=Nt-1
+    lo_t1 = idx - Nxy
+    t1_ix = lo_t1 // Ny2; t1_iy = lo_t1 % Ny2
+    t1_g = (Nt2 - 1) * NxNy2 + (t1_ix) * Ny2 + t1_iy
+    t1_d = (Nt - 1) * Nx * Ny + (t1_ix + 1) * Ny + (t1_iy + 1)
+    m_t1 = mask & is_t1
+    gt1 = tl.load(G_ptr + t1_g, mask=m_t1, other=0.0)
+    tl.store(gradC_ptr + t1_d, gt1 * inv_2dt, mask=m_t1)
+
+    # x=0
+    lo_x0 = idx - 2 * Nxy
+    x0_it = lo_x0 // Ny2; x0_iy = lo_x0 % Ny2
+    x0_g = x0_it * NxNy2 + 0 * Ny2 + x0_iy
+    x0_d = (x0_it + 1) * Nx * Ny + 0 * Ny + (x0_iy + 1)
+    m_x0 = mask & is_x0
+    gx0 = tl.load(G_ptr + x0_g, mask=m_x0, other=0.0)
+    tl.store(gradC_ptr + x0_d, -gx0 * (u0_val * inv_2dx + nu_val * inv_dx2), mask=m_x0)
+
+    # x=Nx-1
+    lo_x1 = idx - 2 * Nxy - Nt2 * Ny2
+    x1_it = lo_x1 // Ny2; x1_iy = lo_x1 % Ny2
+    x1_g = x1_it * NxNy2 + (Nx2 - 1) * Ny2 + x1_iy
+    x1_d = (x1_it + 1) * Nx * Ny + (Nx - 1) * Ny + (x1_iy + 1)
+    m_x1 = mask & is_x1
+    gx1 = tl.load(G_ptr + x1_g, mask=m_x1, other=0.0)
+    tl.store(gradC_ptr + x1_d, gx1 * (u0_val * inv_2dx - nu_val * inv_dx2), mask=m_x1)
 
     # y=0
-    grad_c[i, i, 0] += -G4[:, :, 0] * (v0_val * inv_2dy + nu_val * inv_dy2)
+    lo_y0 = idx - 2 * Nxy - 2 * Nt2 * Ny2
+    y0_it = lo_y0 // Nx2; y0_ix = lo_y0 % Nx2
+    y0_g = y0_it * NxNy2 + y0_ix * Ny2 + 0
+    y0_d = (y0_it + 1) * Nx * Ny + (y0_ix + 1) * Ny + 0
+    m_y0 = mask & is_y0
+    gy0 = tl.load(G_ptr + y0_g, mask=m_y0, other=0.0)
+    tl.store(gradC_ptr + y0_d, -gy0 * (v0_val * inv_2dy + nu_val * inv_dy2), mask=m_y0)
 
     # y=Ny-1
-    grad_c[i, i, Ny-1] += G4[:, :, Ny-3] * (v0_val * inv_2dy - nu_val * inv_dy2)
+    lo_y1 = idx - 2 * Nxy - 2 * Nt2 * Ny2 - Nt2 * Nx2
+    y1_it = lo_y1 // Nx2; y1_ix = lo_y1 % Nx2
+    y1_g = y1_it * NxNy2 + y1_ix * Ny2 + (Ny2 - 1)
+    y1_d = (y1_it + 1) * Nx * Ny + (y1_ix + 1) * Ny + (Ny - 1)
+    m_y1 = mask & ~(is_t0 | is_t1 | is_x0 | is_x1 | is_y0)
+    gy1 = tl.load(G_ptr + y1_g, mask=m_y1, other=0.0)
+    tl.store(gradC_ptr + y1_d, gy1 * (v0_val * inv_2dy - nu_val * inv_dy2), mask=m_y1)
+
+
+def _add_boundary_gradients_advdiff(C, G, grad_c, dx, dy, dt, nu_val, u0_val, v0_val):
+    """Fused Triton boundary kernel: 2 time + 4 spatial edges in 1 launch."""
+    Nt, Nx, Ny = C.shape
+    Nt2, Nx2, Ny2 = Nt - 2, Nx - 2, Ny - 2
+    Nxy = Nx2 * Ny2   # spatial plane points
+    N_total = 2 * Nxy + 2 * Nt2 * Ny2 + 2 * Nt2 * Nx2
+
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    transport_boundary_kernel[grid](
+        C, G, grad_c, Nt, Nx, Ny, float(dx), float(dy), float(dt),
+        float(nu_val), float(u0_val), float(v0_val),
+        Nxy, N_total,
+    )
 
 
 # ── Autograd Function ──────────────────────────────────────────────────────
