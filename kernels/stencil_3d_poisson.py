@@ -128,21 +128,101 @@ def poisson3d_bwd_kernel(
     tl.store(grad_U_ptr + base, grad_u, mask=mask)
 
 
-# ── Boundary gradient fix ──────────────────────────────────────────────────
-def _add_boundary_gradients_poisson3d(G, grad_u, dx, dy, dz):
-    """Boundary contributions for 6 faces."""
-    Nx, Ny, Nz = grad_u.shape
-    idx2 = 1.0 / (dx * dx)
-    idy2 = 1.0 / (dy * dy)
-    idz2 = 1.0 / (dz * dz)
-    i = slice(1, -1)
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+        triton.Config({'BLOCK': 512}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def poisson3d_boundary_kernel(
+    G_ptr, gradU_ptr,
+    Nx: tl.constexpr, Ny: tl.constexpr, Nz: tl.constexpr,
+    idx2: tl.constexpr, idy2: tl.constexpr, idz2: tl.constexpr,
+    Nyz: tl.constexpr, Nxz: tl.constexpr, Nxy: tl.constexpr,
+    N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary gradient kernel: 6 faces in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
 
-    grad_u[0, i, i] += G[0, :, :] * idx2
-    grad_u[Nx-1, i, i] += G[Nx-3, :, :] * idx2
-    grad_u[i, 0, i] += G[:, 0, :] * idy2
-    grad_u[i, Ny-1, i] += G[:, Ny-3, :] * idy2
-    grad_u[i, i, 0] += G[:, :, 0] * idz2
-    grad_u[i, i, Nz-1] += G[:, :, Nz-3] * idz2
+    # Six faces, each a 2D plane. Flat index mapped to face + local coords.
+    Ntmp = Nyz  # shorthand: Nyz = (Ny-2)*(Nz-2)
+
+    is_x0   = idx < Nyz
+    is_x1   = (idx >= Nyz) & (idx < 2 * Nyz)
+    is_y0   = (idx >= 2 * Nyz) & (idx < 2 * Nyz + Nxz)
+    is_y1   = (idx >= 2 * Nyz + Nxz) & (idx < 2 * Nyz + 2 * Nxz)
+    is_z0   = (idx >= 2 * Nyz + 2 * Nxz) & (idx < 2 * Nyz + 2 * Nxz + Nxy)
+    # remainder is z=1
+
+    # Local indices on each face
+    lo_x0 = idx
+    lo_x1 = idx - Nyz
+    lo_y0 = idx - 2 * Nyz
+    lo_y1 = idx - 2 * Nyz - Nxz
+    lo_z0 = idx - 2 * Nyz - 2 * Nxz
+    lo_z1 = idx - 2 * Nyz - 2 * Nxz - Nxy
+
+    # Decompose to interior coords (iy, iz for x-faces, etc.)
+    ix0_y = lo_x0 // (Nz - 2) + 1; ix0_z = lo_x0 % (Nz - 2) + 1
+    ix1_y = lo_x1 // (Nz - 2) + 1; ix1_z = lo_x1 % (Nz - 2) + 1
+    iy0_x = lo_y0 // (Nz - 2) + 1; iy0_z = lo_y0 % (Nz - 2) + 1
+    iy1_x = lo_y1 // (Nz - 2) + 1; iy1_z = lo_y1 % (Nz - 2) + 1
+    iz0_x = lo_z0 // (Ny - 2) + 1; iz0_y = lo_z0 % (Ny - 2) + 1
+    iz1_x = lo_z1 // (Ny - 2) + 1; iz1_y = lo_z1 % (Ny - 2) + 1
+
+    # Load G values from interior grid
+    g_x0_m = mask & is_x0
+    g_x0 = tl.load(G_ptr + (0 * (Ny - 2) * (Nz - 2) + (ix0_y - 1) * (Nz - 2) + (ix0_z - 1)), mask=g_x0_m, other=0.0)
+
+    g_x1_m = mask & is_x1
+    g_x1 = tl.load(G_ptr + ((Nx - 3) * (Ny - 2) * (Nz - 2) + (ix1_y - 1) * (Nz - 2) + (ix1_z - 1)), mask=g_x1_m, other=0.0)
+
+    g_y0_m = mask & is_y0
+    g_y0 = tl.load(G_ptr + ((iy0_x - 1) * (Ny - 2) * (Nz - 2) + 0 * (Nz - 2) + (iy0_z - 1)), mask=g_y0_m, other=0.0)
+
+    g_y1_m = mask & is_y1
+    g_y1 = tl.load(G_ptr + ((iy1_x - 1) * (Ny - 2) * (Nz - 2) + (Ny - 3) * (Nz - 2) + (iy1_z - 1)), mask=g_y1_m, other=0.0)
+
+    g_z0_m = mask & is_z0
+    g_z0 = tl.load(G_ptr + ((iz0_x - 1) * (Ny - 2) * (Nz - 2) + (iz0_y - 1) * (Nz - 2) + 0), mask=g_z0_m, other=0.0)
+
+    is_z1 = mask & ~(is_x0 | is_x1 | is_y0 | is_y1 | is_z0)
+    g_z1 = tl.load(G_ptr + ((iz1_x - 1) * (Ny - 2) * (Nz - 2) + (iz1_y - 1) * (Nz - 2) + (Nz - 3)), mask=is_z1, other=0.0)
+
+    # Store to boundary faces
+    sx = Ny * Nz; sy = Nz
+    tl.store(gradU_ptr + (0 * sx + ix0_y * sy + ix0_z), g_x0 * idx2, mask=g_x0_m)
+    tl.store(gradU_ptr + ((Nx - 1) * sx + ix1_y * sy + ix1_z), g_x1 * idx2, mask=g_x1_m)
+    tl.store(gradU_ptr + (iy0_x * sx + 0 * sy + iy0_z), g_y0 * idy2, mask=g_y0_m)
+    tl.store(gradU_ptr + (iy1_x * sx + (Ny - 1) * sy + iy1_z), g_y1 * idy2, mask=g_y1_m)
+    tl.store(gradU_ptr + (iz0_x * sx + iz0_y * sy + 0), g_z0 * idz2, mask=g_z0_m)
+    tl.store(gradU_ptr + (iz1_x * sx + iz1_y * sy + (Nz - 1)), g_z1 * idz2, mask=is_z1)
+
+
+def _add_boundary_gradients_poisson3d(G, grad_u, dx, dy, dz):
+    """Fused Triton boundary kernel: 6 faces in 1 launch (was 6 PyTorch ops)."""
+    Nx, Ny, Nz = grad_u.shape
+    Nx2, Ny2, Nz2 = Nx - 2, Ny - 2, Nz - 2
+    Nyz = Ny2 * Nz2   # (Ny-2)*(Nz-2) — points per x-face
+    Nxz = Nx2 * Nz2   # (Nx-2)*(Nz-2) — points per y-face
+    Nxy = Nx2 * Ny2   # (Nx-2)*(Ny-2) — points per z-face
+    N_total = 2 * Nyz + 2 * Nxz + 2 * Nxy
+
+    idx2 = 1.0 / (dx * dx); idy2 = 1.0 / (dy * dy); idz2 = 1.0 / (dz * dz)
+
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    poisson3d_boundary_kernel[grid](
+        G, grad_u, Nx, Ny, Nz, idx2, idy2, idz2,
+        Nyz, Nxz, Nxy, N_total,
+    )
 
 
 # ── Autograd Function ──────────────────────────────────────────────────────

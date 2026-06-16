@@ -288,62 +288,157 @@ def ns3d_bwd_kernel(
     tl.store(gradP_ptr + base, grad_p, mask=mask)
 
 
-# ── Boundary gradient fix ──────────────────────────────────────────────────
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def ldc3d_boundary_kernel(
+    U_ptr, V_ptr, W_ptr,
+    Gu_ptr, Gv_ptr, Gw_ptr, Gdiv_ptr,
+    gradU_ptr, gradV_ptr, gradW_ptr, gradP_ptr,
+    Nx: tl.constexpr, Ny: tl.constexpr, Nz: tl.constexpr,
+    dx: tl.constexpr, dy: tl.constexpr, dz: tl.constexpr, nu_val: tl.constexpr,
+    Nyz: tl.constexpr, Nxz: tl.constexpr, Nxy: tl.constexpr,
+    N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary kernel for ldc_3d: 6 faces + P boundaries in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
+
+    inv_2dx = 1.0 / (2.0 * dx); inv_2dy = 1.0 / (2.0 * dy); inv_2dz = 1.0 / (2.0 * dz)
+    inv_dx2 = 1.0 / (dx * dx); inv_dy2 = 1.0 / (dy * dy); inv_dz2 = 1.0 / (dz * dz)
+
+    Ny2 = Ny - 2; Nz2 = Nz - 2; Nx2 = Nx - 2
+
+    # 6-face dispatch
+    is_x0 = idx < Nyz
+    is_x1 = (idx >= Nyz) & (idx < 2 * Nyz)
+    is_y0 = (idx >= 2 * Nyz) & (idx < 2 * Nyz + Nxz)
+    is_y1 = (idx >= 2 * Nyz + Nxz) & (idx < 2 * Nyz + 2 * Nxz)
+    is_z0 = (idx >= 2 * Nyz + 2 * Nxz) & (idx < 2 * Nyz + 2 * Nxz + Nxy)
+    is_z1 = mask & ~(is_x0 | is_x1 | is_y0 | is_y1 | is_z0)
+
+    # ── x=0 face ──
+    lo_x0 = idx
+    ix0_y = lo_x0 // Nz2; ix0_z = lo_x0 % Nz2
+    g_x0 = 0 * Ny2 * Nz2 + ix0_y * Nz2 + ix0_z
+    u_x0 = 1 * Ny * Nz + (ix0_y + 1) * Nz + (ix0_z + 1)
+    d_x0 = 0 * Ny * Nz + (ix0_y + 1) * Nz + (ix0_z + 1)
+    m0 = mask & is_x0
+    gu0 = tl.load(Gu_ptr + g_x0, mask=m0, other=0.0); gv0 = tl.load(Gv_ptr + g_x0, mask=m0, other=0.0)
+    gw0 = tl.load(Gw_ptr + g_x0, mask=m0, other=0.0); gd0 = tl.load(Gdiv_ptr + g_x0, mask=m0, other=0.0)
+    u0  = tl.load(U_ptr + u_x0, mask=m0, other=0.0)
+
+    # ── x=Nx-1 face ──
+    lo_x1 = idx - Nyz
+    ix1_y = lo_x1 // Nz2; ix1_z = lo_x1 % Nz2
+    g_x1 = (Nx2 - 1) * Ny2 * Nz2 + ix1_y * Nz2 + ix1_z
+    u_x1 = (Nx - 2) * Ny * Nz + (ix1_y + 1) * Nz + (ix1_z + 1)
+    d_x1 = (Nx - 1) * Ny * Nz + (ix1_y + 1) * Nz + (ix1_z + 1)
+    m1 = mask & is_x1
+    gu1 = tl.load(Gu_ptr + g_x1, mask=m1, other=0.0); gv1 = tl.load(Gv_ptr + g_x1, mask=m1, other=0.0)
+    gw1 = tl.load(Gw_ptr + g_x1, mask=m1, other=0.0); gd1 = tl.load(Gdiv_ptr + g_x1, mask=m1, other=0.0)
+    u1  = tl.load(U_ptr + u_x1, mask=m1, other=0.0)
+
+    # ── y=0 face ──
+    lo_y0 = idx - 2 * Nyz
+    iy0_x = lo_y0 // Nz2; iy0_z = lo_y0 % Nz2
+    g_y0 = iy0_x * Ny2 * Nz2 + 0 * Nz2 + iy0_z
+    v_y0 = (iy0_x + 1) * Ny * Nz + 1 * Nz + (iy0_z + 1)
+    d_y0 = (iy0_x + 1) * Ny * Nz + 0 * Nz + (iy0_z + 1)
+    m2 = mask & is_y0
+    gyu0 = tl.load(Gu_ptr + g_y0, mask=m2, other=0.0); gyv0 = tl.load(Gv_ptr + g_y0, mask=m2, other=0.0)
+    gyw0 = tl.load(Gw_ptr + g_y0, mask=m2, other=0.0); gyd0 = tl.load(Gdiv_ptr + g_y0, mask=m2, other=0.0)
+    v0   = tl.load(V_ptr + v_y0, mask=m2, other=0.0)
+
+    # ── y=Ny-1 face ──
+    lo_y1 = idx - 2 * Nyz - Nxz
+    iy1_x = lo_y1 // Nz2; iy1_z = lo_y1 % Nz2
+    g_y1 = iy1_x * Ny2 * Nz2 + (Ny2 - 1) * Nz2 + iy1_z
+    v_y1 = (iy1_x + 1) * Ny * Nz + (Ny - 2) * Nz + (iy1_z + 1)
+    d_y1 = (iy1_x + 1) * Ny * Nz + (Ny - 1) * Nz + (iy1_z + 1)
+    m3 = mask & is_y1
+    gyu1 = tl.load(Gu_ptr + g_y1, mask=m3, other=0.0); gyv1 = tl.load(Gv_ptr + g_y1, mask=m3, other=0.0)
+    gyw1 = tl.load(Gw_ptr + g_y1, mask=m3, other=0.0); gyd1 = tl.load(Gdiv_ptr + g_y1, mask=m3, other=0.0)
+    v1   = tl.load(V_ptr + v_y1, mask=m3, other=0.0)
+
+    # ── z=0 face ──
+    lo_z0 = idx - 2 * Nyz - 2 * Nxz
+    iz0_x = lo_z0 // Ny2; iz0_y = lo_z0 % Ny2
+    g_z0 = iz0_x * Ny2 * Nz2 + iz0_y * Nz2 + 0
+    w_z0 = (iz0_x + 1) * Ny * Nz + (iz0_y + 1) * Nz + 1
+    d_z0 = (iz0_x + 1) * Ny * Nz + (iz0_y + 1) * Nz + 0
+    m4 = mask & is_z0
+    gzu0 = tl.load(Gu_ptr + g_z0, mask=m4, other=0.0); gzv0 = tl.load(Gv_ptr + g_z0, mask=m4, other=0.0)
+    gzw0 = tl.load(Gw_ptr + g_z0, mask=m4, other=0.0); gzd0 = tl.load(Gdiv_ptr + g_z0, mask=m4, other=0.0)
+    w0   = tl.load(W_ptr + w_z0, mask=m4, other=0.0)
+
+    # ── z=Nz-1 face ──
+    lo_z1 = idx - 2 * Nyz - 2 * Nxz - Nxy
+    iz1_x = lo_z1 // Ny2; iz1_y = lo_z1 % Ny2
+    g_z1 = iz1_x * Ny2 * Nz2 + iz1_y * Nz2 + (Nz2 - 1)
+    w_z1 = (iz1_x + 1) * Ny * Nz + (iz1_y + 1) * Nz + (Nz - 2)
+    d_z1 = (iz1_x + 1) * Ny * Nz + (iz1_y + 1) * Nz + (Nz - 1)
+    m5 = mask & is_z1
+    gzu1 = tl.load(Gu_ptr + g_z1, mask=m5, other=0.0); gzv1 = tl.load(Gv_ptr + g_z1, mask=m5, other=0.0)
+    gzw1 = tl.load(Gw_ptr + g_z1, mask=m5, other=0.0); gzd1 = tl.load(Gdiv_ptr + g_z1, mask=m5, other=0.0)
+    w1   = tl.load(W_ptr + w_z1, mask=m5, other=0.0)
+
+    # ── Compute + store ──
+    # x=0: sign=-, uses U neighbor
+    tl.store(gradU_ptr + d_x0, -gu0 * (u0 * inv_2dx + nu_val * inv_dx2) - gd0 * inv_2dx, mask=m0)
+    tl.store(gradV_ptr + d_x0, -gv0 * (u0 * inv_2dx + nu_val * inv_dx2), mask=m0)
+    tl.store(gradW_ptr + d_x0, -gw0 * (u0 * inv_2dx + nu_val * inv_dx2), mask=m0)
+    tl.store(gradP_ptr + d_x0, -gu0 * inv_2dx, mask=m0)
+    # x=1: sign=+, uses U neighbor
+    tl.store(gradU_ptr + d_x1, gu1 * (u1 * inv_2dx - nu_val * inv_dx2) + gd1 * inv_2dx, mask=m1)
+    tl.store(gradV_ptr + d_x1, gv1 * (u1 * inv_2dx - nu_val * inv_dx2), mask=m1)
+    tl.store(gradW_ptr + d_x1, gw1 * (u1 * inv_2dx - nu_val * inv_dx2), mask=m1)
+    tl.store(gradP_ptr + d_x1, gu1 * inv_2dx, mask=m1)
+    # y=0: sign=-, uses V neighbor
+    tl.store(gradU_ptr + d_y0, -gyu0 * (v0 * inv_2dy + nu_val * inv_dy2), mask=m2)
+    tl.store(gradV_ptr + d_y0, -gyv0 * (v0 * inv_2dy + nu_val * inv_dy2) - gyd0 * inv_2dy, mask=m2)
+    tl.store(gradW_ptr + d_y0, -gyw0 * (v0 * inv_2dy + nu_val * inv_dy2), mask=m2)
+    tl.store(gradP_ptr + d_y0, -gyv0 * inv_2dy, mask=m2)
+    # y=1: sign=+, uses V neighbor
+    tl.store(gradU_ptr + d_y1, gyu1 * (v1 * inv_2dy - nu_val * inv_dy2), mask=m3)
+    tl.store(gradV_ptr + d_y1, gyv1 * (v1 * inv_2dy - nu_val * inv_dy2) + gyd1 * inv_2dy, mask=m3)
+    tl.store(gradW_ptr + d_y1, gyw1 * (v1 * inv_2dy - nu_val * inv_dy2), mask=m3)
+    tl.store(gradP_ptr + d_y1, gyv1 * inv_2dy, mask=m3)
+    # z=0: sign=-, uses W neighbor
+    tl.store(gradU_ptr + d_z0, -gzu0 * (w0 * inv_2dz + nu_val * inv_dz2), mask=m4)
+    tl.store(gradV_ptr + d_z0, -gzv0 * (w0 * inv_2dz + nu_val * inv_dz2), mask=m4)
+    tl.store(gradW_ptr + d_z0, -gzw0 * (w0 * inv_2dz + nu_val * inv_dz2) - gzd0 * inv_2dz, mask=m4)
+    tl.store(gradP_ptr + d_z0, -gzw0 * inv_2dz, mask=m4)
+    # z=1: sign=+, uses W neighbor
+    tl.store(gradU_ptr + d_z1, gzu1 * (w1 * inv_2dz - nu_val * inv_dz2), mask=m5)
+    tl.store(gradV_ptr + d_z1, gzv1 * (w1 * inv_2dz - nu_val * inv_dz2), mask=m5)
+    tl.store(gradW_ptr + d_z1, gzw1 * (w1 * inv_2dz - nu_val * inv_dz2) + gzd1 * inv_2dz, mask=m5)
+    tl.store(gradP_ptr + d_z1, gzw1 * inv_2dz, mask=m5)
+
+
 def _add_boundary_gradients_3d(U, V, W, Gu, Gv, Gw, Gdiv, grad_u, grad_v, grad_w, grad_p,
                                 dx, dy, dz, nu_val):
-    """Add gradient contributions for 6 boundary faces not covered by ns3d_bwd_kernel.
-    U, V, W, P: [Nx, Ny, Nz] (3D, no time dim).
-    Gu, Gv, Gw, Gdiv: [Nx-2, Ny-2, Nz-2].
-    """
+    """Fused Triton boundary kernel: 6 faces in 1 launch (was ~30 PyTorch ops)."""
     Nx, Ny, Nz = U.shape
-    inv_2dx = 1.0/(2.0*dx); inv_2dy = 1.0/(2.0*dy); inv_2dz = 1.0/(2.0*dz)
-    inv_dx2 = 1.0/(dx*dx); inv_dy2 = 1.0/(dy*dy); inv_dz2 = 1.0/(dz*dz)
+    Nx2, Ny2, Nz2 = Nx - 2, Ny - 2, Nz - 2
+    Nyz = Ny2 * Nz2; Nxz = Nx2 * Nz2; Nxy = Nx2 * Ny2
+    N_total = 2 * Nyz + 2 * Nxz + 2 * Nxy
 
-    i = slice(1, -1)
-
-    # --- x=0 ---
-    grad_u[0, i, i] += -Gu[0] * (U[1, i, i] * inv_2dx + nu_val * inv_dx2)
-    grad_v[0, i, i] += -Gv[0] * (U[1, i, i] * inv_2dx + nu_val * inv_dx2)  # u_c from U!
-    grad_w[0, i, i] += -Gw[0] * (U[1, i, i] * inv_2dx + nu_val * inv_dx2)
-    grad_u[0, i, i] += -Gdiv[0] * inv_2dx  # div: -Gdiv/(2dx) for u_l
-
-    # --- x=Nx-1 ---
-    grad_u[Nx-1, i, i] += Gu[Nx-3] * (U[Nx-2, i, i] * inv_2dx - nu_val * inv_dx2)
-    grad_v[Nx-1, i, i] += Gv[Nx-3] * (U[Nx-2, i, i] * inv_2dx - nu_val * inv_dx2)
-    grad_w[Nx-1, i, i] += Gw[Nx-3] * (U[Nx-2, i, i] * inv_2dx - nu_val * inv_dx2)
-    grad_u[Nx-1, i, i] += Gdiv[Nx-3] * inv_2dx  # div: +Gdiv/(2dx) for u_r
-
-    # --- y=0 ---
-    grad_u[i, 0, i] += -Gu[:, 0] * (V[i, 1, i] * inv_2dy + nu_val * inv_dy2)
-    grad_v[i, 0, i] += -Gv[:, 0] * (V[i, 1, i] * inv_2dy + nu_val * inv_dy2)
-    grad_w[i, 0, i] += -Gw[:, 0] * (V[i, 1, i] * inv_2dy + nu_val * inv_dy2)
-    grad_v[i, 0, i] += -Gdiv[:, 0] * inv_2dy
-
-    # --- y=Ny-1 ---
-    grad_u[i, Ny-1, i] += Gu[:, Ny-3] * (V[i, Ny-2, i] * inv_2dy - nu_val * inv_dy2)
-    grad_v[i, Ny-1, i] += Gv[:, Ny-3] * (V[i, Ny-2, i] * inv_2dy - nu_val * inv_dy2)
-    grad_w[i, Ny-1, i] += Gw[:, Ny-3] * (V[i, Ny-2, i] * inv_2dy - nu_val * inv_dy2)
-    grad_v[i, Ny-1, i] += Gdiv[:, Ny-3] * inv_2dy
-
-    # --- z=0 ---
-    grad_u[i, i, 0] += -Gu[:, :, 0] * (W[i, i, 1] * inv_2dz + nu_val * inv_dz2)
-    grad_v[i, i, 0] += -Gv[:, :, 0] * (W[i, i, 1] * inv_2dz + nu_val * inv_dz2)
-    grad_w[i, i, 0] += -Gw[:, :, 0] * (W[i, i, 1] * inv_2dz + nu_val * inv_dz2)
-    grad_w[i, i, 0] += -Gdiv[:, :, 0] * inv_2dz
-
-    # --- z=Nz-1 ---
-    grad_u[i, i, Nz-1] += Gu[:, :, Nz-3] * (W[i, i, Nz-2] * inv_2dz - nu_val * inv_dz2)
-    grad_v[i, i, Nz-1] += Gv[:, :, Nz-3] * (W[i, i, Nz-2] * inv_2dz - nu_val * inv_dz2)
-    grad_w[i, i, Nz-1] += Gw[:, :, Nz-3] * (W[i, i, Nz-2] * inv_2dz - nu_val * inv_dz2)
-    grad_w[i, i, Nz-1] += Gdiv[:, :, Nz-3] * inv_2dz
-
-    # --- P boundaries ---
-    grad_p[0, i, i] += -Gu[0] * inv_2dx
-    grad_p[Nx-1, i, i] += Gu[Nx-3] * inv_2dx
-    grad_p[i, 0, i] += -Gv[:, 0] * inv_2dy
-    grad_p[i, Ny-1, i] += Gv[:, Ny-3] * inv_2dy
-    grad_p[i, i, 0] += -Gw[:, :, 0] * inv_2dz
-    grad_p[i, i, Nz-1] += Gw[:, :, Nz-3] * inv_2dz
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    ldc3d_boundary_kernel[grid](
+        U, V, W, Gu, Gv, Gw, Gdiv, grad_u, grad_v, grad_w, grad_p,
+        Nx, Ny, Nz, float(dx), float(dy), float(dz), float(nu_val),
+        Nyz, Nxz, Nxy, N_total,
+    )
 
 
 # ── Autograd Function ──────────────────────────────────────────────────────
