@@ -13,7 +13,7 @@ Pure PDE residual computation on random fields. No model forward/backward — is
 | burgers_1d_steady | 256 | 0.98 | 0.59 | 1.41x | 1.75x | **1.68x** |
 | burgers_1d_unsteady | 1024×100 | 1.71 | 1.14 | 1.59x | 1.47x | **1.49x** |
 | ldc_2d | 128×128 | 4.42 | 1.67 | 2.87x | 2.59x | **2.65x** |
-| ldc_3d | 32³ | 10.58 | 5.34 | 3.10x | 1.79x | **1.98x** |
+| ldc_3d | 48³ | 11.05 | 3.20 | 2.95x | 3.62x | **3.45x** |
 | transport_2d | 64×64×20 | 2.36 | 1.17 | 1.68x | 2.10x | **2.01x** |
 | tgv_2d | 64×64×20 | 6.55 | 3.11 | 2.33x | 2.05x | **2.11x** |
 | tgv_3d | 32³×10 | 13.87 | 5.52 | 2.99x | 2.41x | **2.51x** |
@@ -23,7 +23,7 @@ Pure PDE residual computation on random fields. No model forward/backward — is
 | heat_2d | 64×64×20 | 1.34 | 0.75 | 1.44x | 1.86x | **1.77x** |
 | wave_2d | 64×64×20 | 2.32 | 1.51 | 1.76x | 1.49x | **1.54x** |
 | poisson_2d | 64×64 | 0.87 | 0.52 | 1.10x | 1.78x | **1.15x** |
-| poisson_3d | 64³ | 2.23 | 1.47 | 3.25x | 1.40x | **1.52x** |
+| poisson_3d | 64³ | 2.20 | 0.97 | 1.98x | 2.36x | **2.27x** |
 | tgv_3d_smooth | 32³×10 | 14.27 | 6.22 | 2.98x | 2.17x | **2.29x** |
 
 **Key findings**:
