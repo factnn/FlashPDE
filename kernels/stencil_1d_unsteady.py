@@ -254,6 +254,57 @@ def burgers_2d_bwd_kernel(
     tl.store(grad_ptr + i * Nx + j, grad_val, mask=mask)
 
 
+# ── Boundary kernel for burgers_1d_unsteady ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def burgers1d_boundary_kernel(
+    U_ptr, G_ptr, gradU_ptr,
+    Nt: tl.constexpr, Nx: tl.constexpr,
+    dx: tl.constexpr, dt: tl.constexpr, nu_val: tl.constexpr,
+    Nx2: tl.constexpr, N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary kernel: t=0, t=Nt-1, x=0, x=Nx-1 in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
+    inv_2dx = 1.0/(2.0*dx); inv_dx2 = 1.0/(dx*dx); inv_2dt = 1.0/(2.0*dt)
+
+    is_t0 = idx < Nx2
+    is_t1 = (idx >= Nx2) & (idx < 2*Nx2)
+    is_x0 = (idx >= 2*Nx2) & (idx < 2*Nx2 + Nt - 2)
+    is_x1 = mask & ~(is_t0 | is_t1 | is_x0)
+
+    # t=0
+    j0 = idx + 1
+    g0 = tl.load(G_ptr + (0 * Nx2 + (idx)), mask=mask & is_t0, other=0.0)
+    tl.store(gradU_ptr + (0 * Nx + j0), -g0 * inv_2dt, mask=mask & is_t0)
+
+    # t=Nt-1
+    lo1 = idx - Nx2; j1 = lo1 + 1
+    g1 = tl.load(G_ptr + ((Nt - 3) * Nx2 + lo1), mask=mask & is_t1, other=0.0)
+    tl.store(gradU_ptr + ((Nt - 1) * Nx + j1), g1 * inv_2dt, mask=mask & is_t1)
+
+    # x=0
+    lo2 = idx - 2*Nx2; i2 = lo2 + 1
+    g2 = tl.load(G_ptr + (lo2 * Nx2 + 0), mask=mask & is_x0, other=0.0)
+    u2 = tl.load(U_ptr + (i2 * Nx + 1), mask=mask & is_x0, other=0.0)
+    tl.store(gradU_ptr + (i2 * Nx + 0), -g2 * (u2 * inv_2dx + nu_val * inv_dx2), mask=mask & is_x0)
+
+    # x=Nx-1
+    lo3 = idx - 2*Nx2 - (Nt - 2); i3 = lo3 + 1
+    g3 = tl.load(G_ptr + (lo3 * Nx2 + (Nx2 - 1)), mask=mask & is_x1, other=0.0)
+    u3 = tl.load(U_ptr + (i3 * Nx + (Nx - 2)), mask=mask & is_x1, other=0.0)
+    tl.store(gradU_ptr + (i3 * Nx + (Nx - 1)), g3 * (u3 * inv_2dx - nu_val * inv_dx2), mask=mask & is_x1)
+
+
 def burgers_2d_backward_triton(U: torch.Tensor, res: torch.Tensor, dx: float, dt: float, nu_val: float = 0.01 / 3.14159265358979) -> torch.Tensor:
     """Compute d(Loss)/dU for 2D (t,x) Burgers PDE. Loss = mean(res²)."""
     Nt, Nx = U.shape
@@ -271,29 +322,17 @@ def burgers_2d_backward_triton(U: torch.Tensor, res: torch.Tensor, dx: float, dt
     inv_dx2 = 1.0 / (dx * dx)
     inv_2dt = 1.0 / (2.0 * dt)
 
-    # t=0 boundary: U[0, 1:Nx-1] appears as u_tm in res[0, :]
-    # dLoss/dU[0,j] from res[0,j-1] as u_tm = -G[0,j-1] / (2*dt)
-    grad_U[0, 1:-1] += -G[0, :] * inv_2dt
+    # ── Fused boundary gradient kernel ────────────────────────────────────
+    Nx2 = Nx - 2
+    Nt2 = Nt - 2
+    N_total = 2 * Nx2 + 2 * Nt2
 
-    # t=Nt-1 boundary: U[Nt-1, 1:Nx-1] appears as u_tp in res[Nt-3, :]
-    # dLoss/dU[Nt-1,j] from res[Nt-3,j-1] as u_tp = G[Nt-3,:] / (2*dt)
-    grad_U[Nt-1, 1:-1] += G[Nt-3, :] * inv_2dt
-
-    # x=0 boundary: U[1:Nt-1, 0] appears as u_l/u_xm in res[:, 0]
-    # dLoss/dU[i,0]:
-    #   from res[i-1,0] as u_l (u_x term): -G[i-1,0] * U[i,1]/(2dx)  (wait: res uses u_c*u_x)
-    #   from res[i-1,0] as u_xx left: -nu * G[i-1,0] / dx²
-    # More precisely: res[t,x] uses u_c at (t+1,x+1), u_l at (t+1,x), u_r at (t+1,x+2)
-    #   dRes/du_l = -u_c/(2dx) - nu/dx²
-    # U[i,0] is u_l of res[i-1,0]: -G[i-1,0] * (U[i,1]/(2dx) + nu/dx²)
-    if Nx > 2:
-        grad_U[1:-1, 0] += -G[:, 0] * (U[1:-1, 1] * inv_2dx + nu_val * inv_dx2)
-
-    # x=Nx-1 boundary: U[1:Nt-1, Nx-1] appears as u_r/u_xp in res[:, Nx-3]
-    #   dRes/du_r = u_c/(2dx) - nu/dx²
-    # U[i,Nx-1] is u_r of res[i-1,Nx-3]: G[i-1,Nx-3] * (U[i,Nx-2]/(2dx) - nu/dx²)
-    if Nx > 2:
-        grad_U[1:-1, Nx-1] += G[:, Nx-3] * (U[1:-1, Nx-2] * inv_2dx - nu_val * inv_dx2)
+    G_2d = G.reshape(Nt2, Nx2)
+    grid_b = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    burgers1d_boundary_kernel[grid_b](
+        U, G_2d, grad_U, Nt, Nx, float(dx), float(dt), float(nu_val),
+        Nx2, N_total,
+    )
 
     return grad_U
 
