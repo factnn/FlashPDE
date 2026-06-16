@@ -184,40 +184,132 @@ def ldc_bwd_kernel(
     tl.store(gradP_ptr + base, grad_p, mask=mask)
 
 
-# ── Boundary gradient fix ──────────────────────────────────────────────────
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def ldc_boundary_kernel(
+    U_ptr, V_ptr,
+    Gu_ptr, Gv_ptr, Gdiv_ptr,
+    gradU_ptr, gradV_ptr, gradP_ptr,
+    Nx: tl.constexpr, Ny: tl.constexpr,
+    dx: tl.constexpr, dy: tl.constexpr, nu_val: tl.constexpr,
+    Ny2: tl.constexpr, Nx2: tl.constexpr,
+    N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary gradient kernel for ldc_2d: 4 edges in 1 Triton launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
+
+    # Precompute constants
+    inv_2dx = 1.0 / (2.0 * dx)
+    inv_2dy = 1.0 / (2.0 * dy)
+    inv_dx2 = 1.0 / (dx * dx)
+    inv_dy2 = 1.0 / (dy * dy)
+
+    # Edge dispatch: flat index maps to one of 4 edges
+    is_left   = idx < Ny2
+    is_right  = (idx >= Ny2) & (idx < 2 * Ny2)
+    is_bottom = (idx >= 2 * Ny2) & (idx < 2 * Ny2 + Nx2)
+    # remainder is top
+
+    # Local position along edge
+    pos_left   = idx + 1          # iy in [1, Ny-1)
+    pos_right  = idx - Ny2 + 1    # iy
+    pos_bottom = idx - 2 * Ny2 + 1  # ix
+    pos_top    = idx - 2 * Ny2 - Nx2 + 1  # ix
+
+    # ── Load data for each edge ──
+    sx = Ny  # x-stride (row-major)
+
+    # x=0 left wall
+    g_lm = mask & is_left
+    u1_l  = tl.load(U_ptr + (1 * sx + pos_left), mask=g_lm, other=0.0)
+    gu0_l = tl.load(Gu_ptr + (0 * (Ny - 2) + (pos_left - 1)), mask=g_lm, other=0.0)
+    gv0_l = tl.load(Gv_ptr + (0 * (Ny - 2) + (pos_left - 1)), mask=g_lm, other=0.0)
+    gd0_l = tl.load(Gdiv_ptr + (0 * (Ny - 2) + (pos_left - 1)), mask=g_lm, other=0.0)
+
+    # x=Nx-1 right wall
+    g_rm = mask & is_right
+    u_r  = tl.load(U_ptr + ((Nx - 2) * sx + pos_right), mask=g_rm, other=0.0)
+    gu_r = tl.load(Gu_ptr + ((Nx - 3) * (Ny - 2) + (pos_right - 1)), mask=g_rm, other=0.0)
+    gv_r = tl.load(Gv_ptr + ((Nx - 3) * (Ny - 2) + (pos_right - 1)), mask=g_rm, other=0.0)
+    gd_r = tl.load(Gdiv_ptr + ((Nx - 3) * (Ny - 2) + (pos_right - 1)), mask=g_rm, other=0.0)
+
+    # y=0 bottom wall
+    g_bm = mask & is_bottom
+    v1_b  = tl.load(V_ptr + (pos_bottom * sx + 1), mask=g_bm, other=0.0)
+    gu0_b = tl.load(Gu_ptr + ((pos_bottom - 1) * (Ny - 2) + 0), mask=g_bm, other=0.0)
+    gv0_b = tl.load(Gv_ptr + ((pos_bottom - 1) * (Ny - 2) + 0), mask=g_bm, other=0.0)
+    gd0_b = tl.load(Gdiv_ptr + ((pos_bottom - 1) * (Ny - 2) + 0), mask=g_bm, other=0.0)
+
+    # y=Ny-1 top wall
+    is_top = mask & ~(is_left | is_right | is_bottom)
+    v_t  = tl.load(V_ptr + (pos_top * sx + (Ny - 2)), mask=is_top, other=0.0)
+    gu_t = tl.load(Gu_ptr + ((pos_top - 1) * (Ny - 2) + (Ny - 3)), mask=is_top, other=0.0)
+    gv_t = tl.load(Gv_ptr + ((pos_top - 1) * (Ny - 2) + (Ny - 3)), mask=is_top, other=0.0)
+    gd_t = tl.load(Gdiv_ptr + ((pos_top - 1) * (Ny - 2) + (Ny - 3)), mask=is_top, other=0.0)
+
+    # ── Compute gradient contributions ──
+    # Left: grad = -Gu * (U_neighbor * inv_2dx + nu * inv_dx2)
+    grad_u_l = -gu0_l * (u1_l * inv_2dx + nu_val * inv_dx2) - gd0_l * inv_2dx
+    grad_v_l = -gv0_l * (u1_l * inv_2dx + nu_val * inv_dx2)
+    grad_p_l = -gu0_l * inv_2dx
+
+    # Right: grad = +Gu * (U_neighbor * inv_2dx - nu * inv_dx2)
+    grad_u_r = gu_r * (u_r * inv_2dx - nu_val * inv_dx2) + gd_r * inv_2dx
+    grad_v_r = gv_r * (u_r * inv_2dx - nu_val * inv_dx2)
+    grad_p_r = gu_r * inv_2dx
+
+    # Bottom: grad = -Gu * (V_neighbor * inv_2dy + nu * inv_dy2)
+    grad_u_b = -gu0_b * (v1_b * inv_2dy + nu_val * inv_dy2)
+    grad_v_b = -gv0_b * (v1_b * inv_2dy + nu_val * inv_dy2) - gd0_b * inv_2dy
+    grad_p_b = -gv0_b * inv_2dy
+
+    # Top: grad = +Gu * (V_neighbor * inv_2dy - nu * inv_dy2)
+    grad_u_t = gu_t * (v_t * inv_2dy - nu_val * inv_dy2)
+    grad_v_t = gv_t * (v_t * inv_2dy - nu_val * inv_dy2) + gd_t * inv_2dy
+    grad_p_t = gv_t * inv_2dy
+
+    # ── Store to boundary positions ──
+    tl.store(gradU_ptr + (0 * sx + pos_left), grad_u_l, mask=g_lm)
+    tl.store(gradV_ptr + (0 * sx + pos_left), grad_v_l, mask=g_lm)
+    tl.store(gradP_ptr + (0 * sx + pos_left), grad_p_l, mask=g_lm)
+
+    tl.store(gradU_ptr + ((Nx - 1) * sx + pos_right), grad_u_r, mask=g_rm)
+    tl.store(gradV_ptr + ((Nx - 1) * sx + pos_right), grad_v_r, mask=g_rm)
+    tl.store(gradP_ptr + ((Nx - 1) * sx + pos_right), grad_p_r, mask=g_rm)
+
+    tl.store(gradU_ptr + (pos_bottom * sx + 0), grad_u_b, mask=g_bm)
+    tl.store(gradV_ptr + (pos_bottom * sx + 0), grad_v_b, mask=g_bm)
+    tl.store(gradP_ptr + (pos_bottom * sx + 0), grad_p_b, mask=g_bm)
+
+    tl.store(gradU_ptr + (pos_top * sx + (Ny - 1)), grad_u_t, mask=is_top)
+    tl.store(gradV_ptr + (pos_top * sx + (Ny - 1)), grad_v_t, mask=is_top)
+    tl.store(gradP_ptr + (pos_top * sx + (Ny - 1)), grad_p_t, mask=is_top)
+
+
 def _add_boundary_gradients_ldc(U, V, Gu, Gv, Gdiv, grad_u, grad_v, grad_p, dx, dy, nu_val):
-    """Add gradient contributions for 4 boundary edges + P boundaries."""
+    """Fused Triton boundary kernel: 4 edges in 1 launch (was 16 PyTorch ops)."""
     Nx, Ny = U.shape
-    inv_2dx = 1.0/(2.0*dx); inv_2dy = 1.0/(2.0*dy)
-    inv_dx2 = 1.0/(dx*dx); inv_dy2 = 1.0/(dy*dy)
-    i = slice(1, -1)
+    Ny2 = Ny - 2
+    Nx2 = Nx - 2
+    N_total = 2 * Nx2 + 2 * Ny2
 
-    # x=0: U[0,j] is u_l in res_u[0,j-1] and v_l in res_v[0,j-1]
-    # dRes_u/du_l = -u_c/(2dx) - nu/dx², where u_c = U[1,j]
-    grad_u[0, i] += -Gu[0] * (U[1, i] * inv_2dx + nu_val * inv_dx2)
-    grad_v[0, i] += -Gv[0] * (U[1, i] * inv_2dx + nu_val * inv_dx2)  # u_c from U!
-    grad_u[0, i] += -Gdiv[0] * inv_2dx  # div adjoint
-
-    # x=Nx-1: u_r
-    grad_u[Nx-1, i] += Gu[Nx-3] * (U[Nx-2, i] * inv_2dx - nu_val * inv_dx2)
-    grad_v[Nx-1, i] += Gv[Nx-3] * (U[Nx-2, i] * inv_2dx - nu_val * inv_dx2)
-    grad_u[Nx-1, i] += Gdiv[Nx-3] * inv_2dx
-
-    # y=0: u_ym
-    grad_u[i, 0] += -Gu[:, 0] * (V[i, 1] * inv_2dy + nu_val * inv_dy2)
-    grad_v[i, 0] += -Gv[:, 0] * (V[i, 1] * inv_2dy + nu_val * inv_dy2)
-    grad_v[i, 0] += -Gdiv[:, 0] * inv_2dy
-
-    # y=Ny-1: u_yp
-    grad_u[i, Ny-1] += Gu[:, Ny-3] * (V[i, Ny-2] * inv_2dy - nu_val * inv_dy2)
-    grad_v[i, Ny-1] += Gv[:, Ny-3] * (V[i, Ny-2] * inv_2dy - nu_val * inv_dy2)
-    grad_v[i, Ny-1] += Gdiv[:, Ny-3] * inv_2dy
-
-    # P boundaries: p_x/p_y adjoint
-    grad_p[0, i] += -Gu[0] * inv_2dx
-    grad_p[Nx-1, i] += Gu[Nx-3] * inv_2dx
-    grad_p[i, 0] += -Gv[:, 0] * inv_2dy
-    grad_p[i, Ny-1] += Gv[:, Ny-3] * inv_2dy
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    ldc_boundary_kernel[grid](
+        U, V, Gu, Gv, Gdiv, grad_u, grad_v, grad_p,
+        Nx, Ny, float(dx), float(dy), float(nu_val),
+        Ny2, Nx2, N_total,
+    )
 
 
 # ── Autograd Function ──────────────────────────────────────────────────────
