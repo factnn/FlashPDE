@@ -127,22 +127,65 @@ def poisson2d_bwd_kernel(
     tl.store(grad_U_ptr + base, grad_u, mask=mask)
 
 
-# ── Boundary gradient fix ──────────────────────────────────────────────────
-def _add_boundary_gradients_poisson(G, grad_u, dx, dy):
-    """Add gradient contributions for boundary points."""
-    Nx, Ny = grad_u.shape
-    idx2 = 1.0 / (dx * dx)
-    idy2 = 1.0 / (dy * dy)
-    i = slice(1, -1)
+# ── Boundary gradient kernel (fused Triton) ────────────────────────────────
+@triton.autotune(
+    configs=[
+        triton.Config({'BLOCK': 64}),
+        triton.Config({'BLOCK': 128}),
+        triton.Config({'BLOCK': 256}),
+    ],
+    key=['N_total'],
+)
+@triton.jit
+def poisson2d_boundary_kernel(
+    G_ptr, gradU_ptr,
+    Nx: tl.constexpr, Ny: tl.constexpr,
+    idx2: tl.constexpr, idy2: tl.constexpr,
+    Ny2: tl.constexpr, N_total: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    """Fused boundary kernel for poisson_2d: 4 edges in 1 launch."""
+    pid = tl.program_id(0)
+    idx = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = idx < N_total
+    sx = Ny
 
-    # x=0 boundary
-    grad_u[0, i] += G[0, :] * idx2
-    # x=Nx-1 boundary
-    grad_u[Nx-1, i] += G[Nx-3, :] * idx2
-    # y=0 boundary
-    grad_u[i, 0] += G[:, 0] * idy2
-    # y=Ny-1 boundary
-    grad_u[i, Ny-1] += G[:, Ny-3] * idy2
+    is_x0 = idx < Ny2
+    is_x1 = (idx >= Ny2) & (idx < 2*Ny2)
+    is_y0 = (idx >= 2*Ny2) & (idx < 2*Ny2 + Nx - 2)
+    is_y1 = mask & ~(is_x0 | is_x1 | is_y0)
+
+    # x=0
+    lo_x0 = idx; iy = lo_x0 + 1
+    m0 = mask & is_x0
+    g0 = tl.load(G_ptr + (0 * Ny2 + (lo_x0)), mask=m0, other=0.0)
+    tl.store(gradU_ptr + (0 * sx + iy), g0 * idx2, mask=m0)
+    # x=Nx-1
+    lo_x1 = idx - Ny2; iy = lo_x1 + 1
+    m1 = mask & is_x1
+    g1 = tl.load(G_ptr + ((Nx - 3) * Ny2 + (lo_x1)), mask=m1, other=0.0)
+    tl.store(gradU_ptr + ((Nx - 1) * sx + iy), g1 * idx2, mask=m1)
+    # y=0
+    lo_y0 = idx - 2*Ny2; ix = lo_y0 + 1
+    m2 = mask & is_y0
+    g2 = tl.load(G_ptr + ((lo_y0) * Ny2 + 0), mask=m2, other=0.0)
+    tl.store(gradU_ptr + (ix * sx + 0), g2 * idy2, mask=m2)
+    # y=Ny-1
+    lo_y1 = idx - 2*Ny2 - (Nx - 2); ix = lo_y1 + 1
+    m3 = mask & is_y1
+    g3 = tl.load(G_ptr + ((lo_y1) * Ny2 + (Ny - 3)), mask=m3, other=0.0)
+    tl.store(gradU_ptr + (ix * sx + (Ny - 1)), g3 * idy2, mask=m3)
+
+
+def _add_boundary_gradients_poisson(G, grad_u, dx, dy):
+    """Fused Triton boundary kernel: 4 edges in 1 launch (was 4 PyTorch ops)."""
+    Nx, Ny = grad_u.shape
+    Ny2 = Ny - 2
+    N_total = 2 * Ny2 + 2 * (Nx - 2)
+    idx2 = 1.0 / (dx * dx); idy2 = 1.0 / (dy * dy)
+
+    grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
+    poisson2d_boundary_kernel[grid](G, grad_u, Nx, Ny, idx2, idy2, Ny2, N_total)
 
 
 # ── Autograd Function ──────────────────────────────────────────────────────
@@ -178,8 +221,7 @@ class _Poisson2DTriton(torch.autograd.Function):
         grid = lambda meta: ((N_total + meta['BLOCK'] - 1) // meta['BLOCK'],)
         poisson2d_bwd_kernel[grid](G, grad_u, Nx, Ny, dx, dy, N_total)
 
-        G_2d = G.reshape(Nx - 2, Ny - 2)
-        _add_boundary_gradients_poisson(G_2d, grad_u, dx, dy)
+        _add_boundary_gradients_poisson(G, grad_u, dx, dy)
 
         return grad_u, None, None, None
 
