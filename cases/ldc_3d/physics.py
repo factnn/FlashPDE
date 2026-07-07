@@ -19,7 +19,7 @@ Re = 100.0
 nu = 1.0 / Re
 Nx, Ny, Nz = 48, 48, 48
 GRID_SHAPE = (Nx, Ny, Nz)
-MLP_THRESHOLD = 1e-1
+MLP_THRESHOLD = 0.42
 CNN_THRESHOLD = 5e-1
 
 
