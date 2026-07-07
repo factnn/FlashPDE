@@ -1,8 +1,8 @@
 # FlashPDE
 
-A drop-in Triton operator library for accelerating PDE residual computation in physics-informed neural networks (PINNs). 
+A drop-in Triton operator library for accelerating PDE residual computation in physics-informed neural networks (PINNs).
 
-14 hand-written Triton stencil kernels covering 1D-3D, steady-unsteady, 1-4 field PDEs (elliptic, parabolic, Navier-Stokes, compressible Euler). Packaged as `torch.autograd.Function` subclasses — swap one function call, no model changes.
+**14 hand-written Triton stencil kernels**, 17 PDE cases, covering 1D-3D, steady-unsteady, 1-4 field PDEs. Packaged as `torch.autograd.Function` — swap one function call, no model changes.
 
 ## Quick Start
 
