@@ -45,4 +45,4 @@ All experiments on NVIDIA A100-SXM4-40GB, PyTorch 2.x, Triton 3.x, float32 train
 | ldc_3d | 256³ | 16.8M | 18.1× |
 | tgv_3d | 20×128³ | 41.9M | 19.2× |
 
-Full 17-case results in paper appendix.
+17 PDE cases total: 6 core cases shown above + 11 additional cases (sod_1d, poisson_2d/3d, heat_2d/3d, wave_2d, allen_cahn, tgv_3d_smooth, transport_2d, burgers_1d_steady, diffusion_1d).
