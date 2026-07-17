@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 # Grid size sequences for each case type
 SCALING_GRIDS = {
-    "burgers_1d_steady": [256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304],
+    "burgers_1d_steady": [256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864],
     "burgers_1d_unsteady": [
         (50, 512), (100, 1024), (200, 2048), (500, 2048),
         (1000, 2048), (1000, 4096), (2000, 4096), (4000, 4096),
@@ -45,6 +45,7 @@ SCALING_GRIDS = {
     "diffusion_1d": [
         (50, 128), (50, 512), (50, 2048), (100, 2048),
         (200, 2048), (500, 2048), (1000, 2048), (2000, 4096),
+        (4000, 4096), (4000, 8192),
     ],
     "diffusion_2d": [
         (10, 32), (20, 64), (20, 128), (50, 128), (50, 256),
@@ -54,7 +55,7 @@ SCALING_GRIDS = {
         (5, 16), (10, 32), (10, 48), (10, 64), (10, 96),
         (20, 64), (20, 96), (20, 128), (40, 96),
     ],
-    "poisson_2d": [32, 64, 128, 256, 512, 1024, 2048, 4096],
+    "poisson_2d": [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192],
     "poisson_3d": [16, 32, 48, 64, 96, 128, 160, 192, 256],
     "heat_2d": [
         (10, 32), (20, 64), (20, 128), (50, 128), (50, 256),
@@ -71,6 +72,7 @@ SCALING_GRIDS = {
     "allen_cahn": [
         (50, 256), (100, 512), (200, 1024), (500, 1024),
         (1000, 1024), (1000, 2048), (2000, 2048), (4000, 2048),
+        (8000, 2048), (8000, 4096),
     ],
 }
 
@@ -226,7 +228,7 @@ def get_kernel_fns(case_name):
 
     elif case_name == "tgv_3d":
         from kernels.stencil_3d_ns_unsteady import ns3d_residual_triton
-        nu = 0.01
+        from cases.tgv_3d.physics import nu
         def pt_fn(fields, spacings):
             U, V, W, P = fields; dx, dy, dz, dt = spacings
             from cases.tgv_3d.physics import _pde_residual_fd
@@ -242,14 +244,14 @@ def get_kernel_fns(case_name):
 
     elif case_name == "transport_2d":
         from kernels.stencil_2d_transport import advdiff_residual_triton
-        nu = 0.01; u0 = 1.0; v0 = 1.0
+        from cases.transport_2d.physics import nu, u0, v0
         def pt_fn(fields, spacings):
             C = fields[0]; dx, dy, dt = spacings
             from cases.transport_2d.physics import _pde_residual_fd
             return _pde_residual_fd(C, dx, dy, dt)
         def tr_fn(fields, spacings):
             C = fields[0]; dx, dy, dt = spacings
-            return advdiff_residual_triton(C, dx, dy, dt, nu, u0, v0)
+            return advdiff_residual_triton(C, dx, dy, dt, u0, v0, nu)
         def spacing_fn(size):
             Nt, N = size
             dx = 2*np.pi / N; dy = dx; dt = 1.0 / (Nt - 1)
@@ -296,7 +298,7 @@ def get_kernel_fns(case_name):
             return _pde_residual_fd(C, dx, dy, dt)
         def tr_fn(fields, spacings):
             C = fields[0]; dx, dy, dt = spacings
-            return advdiff_residual_triton(C, dx, dy, dt, nu, u0, v0)
+            return advdiff_residual_triton(C, dx, dy, dt, u0, v0, nu)
         def spacing_fn(size):
             Nt, N = size
             return (2*np.pi/N, 2*np.pi/N, 1.0/(Nt-1))

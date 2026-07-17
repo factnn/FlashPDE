@@ -1,0 +1,206 @@
+{
+  "metadata": {
+    "generated_utc": "2026-07-17T08:06:51.615278+00:00",
+    "device": "NVIDIA A100-SXM4-40GB",
+    "pytorch": "2.9.1+cu128",
+    "triton": "3.5.1",
+    "python": "3.10.19",
+    "seed": 42,
+    "dtype": "float64",
+    "atol": 1e-08,
+    "rtol": 1e-07
+  },
+  "results": [
+    {
+      "operator": "1d_steady",
+      "case": "burgers_1d_steady",
+      "grid": [
+        64
+      ],
+      "loss_abs": 1.8189894035458565e-12,
+      "loss_rel": 3.1639567285192137e-16,
+      "grad_abs": 2.2737367544323206e-13,
+      "ref_grad_inf": 941.3731407946108,
+      "grad_rel": 2.4153405869569054e-16,
+      "status": "PASS"
+    },
+    {
+      "operator": "1d_unsteady",
+      "case": "burgers_1d_unsteady",
+      "grid": [
+        8,
+        32
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 1.4608295018092576e-08,
+      "ref_grad_inf": 12.321293076971193,
+      "grad_rel": 1.1856137928733996e-09,
+      "status": "PASS"
+    },
+    {
+      "operator": "1d_heat",
+      "case": "diffusion_1d",
+      "grid": [
+        8,
+        32
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 6.821210263296962e-13,
+      "ref_grad_inf": 2816.2052629101336,
+      "grad_rel": 2.422128228056873e-16,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_compressible",
+      "case": "sod_1d",
+      "grid": [
+        8,
+        32
+      ],
+      "loss_abs": 2.0906782083329745e-07,
+      "loss_rel": 5.2478013044356726e-11,
+      "grad_abs": 3.479198085187818e-08,
+      "ref_grad_inf": 445.5725240831599,
+      "grad_rel": 7.808376632618563e-11,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_poisson",
+      "case": "poisson_2d",
+      "grid": [
+        16
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 3.637978807091713e-12,
+      "ref_grad_inf": 30611.70574659803,
+      "grad_rel": 1.1884273412291023e-16,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_transport",
+      "case": "transport_2d",
+      "grid": [
+        6,
+        12
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 3.355844963026655e-09,
+      "ref_grad_inf": 0.29887756200542964,
+      "grad_rel": 1.1228159586518878e-08,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_wave",
+      "case": "wave_2d",
+      "grid": [
+        6,
+        12
+      ],
+      "loss_abs": 4.547473508864641e-13,
+      "loss_rel": 2.538180254150423e-16,
+      "grad_abs": 1.167675510060917e-06,
+      "ref_grad_inf": 41.37130115155038,
+      "grad_rel": 2.822428779272655e-08,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_allencahn",
+      "case": "allen_cahn",
+      "grid": [
+        8,
+        32
+      ],
+      "loss_abs": 7.105427357601002e-15,
+      "loss_rel": 1.2528435488972722e-16,
+      "grad_abs": 6.0441022853297e-08,
+      "ref_grad_inf": 7.013441578389651,
+      "grad_rel": 8.617883556559802e-09,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_ns_steady",
+      "case": "ldc_2d",
+      "grid": [
+        16
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 7.105427357601002e-15,
+      "ref_grad_inf": 46.14536953024449,
+      "grad_rel": 1.5397920592972995e-16,
+      "status": "PASS"
+    },
+    {
+      "operator": "2d_ns_unsteady",
+      "case": "tgv_2d",
+      "grid": [
+        6,
+        12
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 2.647218166895726e-09,
+      "ref_grad_inf": 0.3712913697119109,
+      "grad_rel": 7.129759490369335e-09,
+      "status": "PASS"
+    },
+    {
+      "operator": "3d_ns_steady",
+      "case": "ldc_3d",
+      "grid": [
+        8
+      ],
+      "loss_abs": 1.7053025658242404e-13,
+      "loss_rel": 3.870507658159857e-16,
+      "grad_abs": 8.504312098978062e-08,
+      "ref_grad_inf": 12.143006089066946,
+      "grad_rel": 7.003465234720576e-09,
+      "status": "PASS"
+    },
+    {
+      "operator": "3d_ns_unsteady",
+      "case": "tgv_3d",
+      "grid": [
+        5,
+        8
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 5.365044963845378e-09,
+      "ref_grad_inf": 0.19297850584501924,
+      "grad_rel": 2.7801256623647182e-08,
+      "status": "PASS"
+    },
+    {
+      "operator": "3d_poisson",
+      "case": "poisson_3d",
+      "grid": [
+        8
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 1.3642420526593924e-12,
+      "ref_grad_inf": 3382.9488676338447,
+      "grad_rel": 4.0327007768627375e-16,
+      "status": "PASS"
+    },
+    {
+      "operator": "3d_heat",
+      "case": "heat_3d",
+      "grid": [
+        5,
+        8
+      ],
+      "loss_abs": 0.0,
+      "loss_rel": 0.0,
+      "grad_abs": 4.4599195170302863e-10,
+      "ref_grad_inf": 0.11866333815998775,
+      "grad_rel": 3.758464565540204e-09,
+      "status": "PASS"
+    }
+  ]
+}

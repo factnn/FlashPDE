@@ -40,7 +40,13 @@ python run.py --case ldc_2d --backend mlp_triton,mlp_canpinn --track 2
 
 # Scaling
 python scaling.py --case ldc_2d --gpu 0
+
+# Verify all 14 operator gradients against eager PyTorch FD
+python verify_gradients.py --gpu 0
 ```
+
+The committed [verification results](VERIFICATION.md) report float64 forward
+and field-gradient discrepancies for one representative case per operator.
 
 ## Requirements
 
