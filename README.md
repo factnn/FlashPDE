@@ -58,10 +58,12 @@ and field-gradient discrepancies for one representative case per operator.
 ## Citation
 
 ```bibtex
-@article{flashpde2025,
-  title={FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
-  author={...},
-  year={2025}
+@software{flashpde2026,
+  author       = {{factnn}},
+  title        = {FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
+  year         = {2026},
+  url          = {https://github.com/factnn/FlashPDE},
+  note         = {GitHub repository}
 }
 ```
 
