@@ -8,3 +8,7 @@ output/
 docs/
 paper/
 results.md
+
+build/
+dist/
+*.egg-info/

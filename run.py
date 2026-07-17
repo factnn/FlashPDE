@@ -27,7 +27,7 @@ ALL_CASES = [
     "ldc_2d", "ldc_3d",
     "tgv_2d", "tgv_3d",
     "transport_2d", "sod_1d",
-    "diffusion_1d", "diffusion_2d", "heat_2d", "wave_2d", "heat_3d",
+    "diffusion_1d", "diffusion_2d", "heat_2d", "wave_2d", "allen_cahn", "heat_3d",
     "tgv_3d_smooth", "poisson_2d", "poisson_3d",
 ]
 
@@ -53,6 +53,8 @@ def parse_args():
     p.add_argument("--threshold", type=float, default=None,
                    help="Override loss threshold (default: 1e-5)")
     p.add_argument("--runs", type=int, default=1)
+    p.add_argument("--stop-after-t2s", type=int, default=None,
+                   help="Stop training N epochs after T2S reached (speeds up multi-seed)")
     p.add_argument("--lbfgs-epochs", type=int, default=0,
                    help="LBFGS refinement epochs after Adam (0=disabled)")
     p.add_argument("--out-dir", type=str, default=None,
@@ -90,7 +92,8 @@ def run_case(case_name, backends, tracks, args):
                        max_epochs=max_epochs, lr=args.lr,
                        threshold=threshold, runs=args.runs,
                        lbfgs_epochs=args.lbfgs_epochs,
-                       out_dir=args.out_dir)
+                       out_dir=args.out_dir,
+                       stop_after_t2s=args.stop_after_t2s)
 
 
 def main():

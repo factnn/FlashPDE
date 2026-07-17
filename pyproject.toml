@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flashpde"
+version = "0.1.0"
+description = "Fused Triton PDE operators for PyTorch scientific machine learning"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "factnn"}]
+keywords = ["pytorch", "triton", "pinn", "pde", "scientific-machine-learning"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+  "numpy>=1.24",
+  "matplotlib>=3.7",
+  "torch>=2.0",
+  "triton>=3.0",
+]
+
+[project.urls]
+Repository = "https://github.com/factnn/FlashPDE"
+Issues = "https://github.com/factnn/FlashPDE/issues"
+
+[project.scripts]
+flashpde-run = "run:main"
+flashpde-verify = "verify_gradients:main"
+
+[tool.setuptools]
+py-modules = ["run", "scaling", "plot_all", "verify_gradients"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cases*", "engine*", "kernels*", "plots*", "solvers*", "tools*"]
+namespaces = true

@@ -1,0 +1,14 @@
+name: flashpde
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.10
+  - numpy
+  - matplotlib
+  - pip
+  - pip:
+      - torch==2.9.1
+      - triton==3.5.1
+      - -e .
