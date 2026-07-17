@@ -103,7 +103,7 @@ python verify_gradients.py --gpu 0
 python run.py --case ldc_2d --backend all --track 1 --gpu 0
 ```
 
-Track 1 先执行 warm-up，再重复计时，报告延迟、吞吐和 PyTorch 峰值分配显存。
+Track 1 先执行 warm-up，再重复计时，报告延迟、吞吐和 PyTorch 峰值分配显存。计时区间包含网络前向、PDE 残差、损失和反向传播，但不包含优化器更新。
 
 ### 固定 epoch 训练
 

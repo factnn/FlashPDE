@@ -1,48 +1,57 @@
 # Benchmark Results
 
-All experiments on NVIDIA A100-SXM4-40GB, PyTorch 2.x, Triton 3.x, float32 training.
+These are the paper's final reported results on one NVIDIA A100-SXM4-40GB GPU. Training uses float32; gradient verification uses float64. The tables summarize committed results rather than results generated during installation.
 
-## Track 0: Kernel-Level Speedup (PDE residual only, no model)
+## Gradient correctness
 
-| Case | Grid | PyTorch FD (ms) | FlashPDE (ms) | Speedup |
-|------|------|:---:|:---:|:---:|
-| burgers_1d_unsteady | 1024×100 | 1.67 | 0.84 | 1.99× |
-| diffusion_2d | 64×64×20 | 2.19 | 1.32 | 1.66× |
-| ldc_2d | 128×128 | 4.42 | 1.67 | 2.65× |
-| tgv_2d | 64×64×20 | 6.53 | 1.96 | 3.33× |
-| ldc_3d | 48³ | 11.05 | 3.20 | 3.45× |
-| tgv_3d | 32³×10 | 14.27 | 3.33 | 4.28× |
+All 14 differentiable operators pass the deterministic PyTorch-FD comparison at `rtol=1e-7` and `atol=1e-8`. See [VERIFICATION.md](VERIFICATION.md) for the complete per-operator table and [verification_results.json](verification_results.json) for machine-readable results. Reproduce it with:
 
-## Track 1: Per-Step Throughput (ms / steps/s)
+```bash
+python verify_gradients.py --all --device cuda
+```
 
-| Case | vanilla | canpinn | compile | FlashPDE | vs canpinn |
-|------|:---:|:---:|:---:|:---:|:---:|
-| burgers_1d_unsteady | 10.1/99 | 2.9/350 | 3.1/326 | **2.3/441** | 1.22× |
-| diffusion_2d | 31.7/32 | 3.7/271 | 3.8/262 | **3.0/333** | 1.24× |
-| ldc_2d | 18.1/55 | 6.5/153 | 6.2/161 | **3.8/260** | 1.70× |
-| tgv_2d | 78.5/13 | 7.6/133 | 7.6/132 | **4.3/235** | 1.79× |
-| ldc_3d | --- | 11.9/84 | 12.0/82 | **5.2/191** | 2.28× |
-| tgv_3d | OOM | 24.4/42 | 20.3/50 | **21.7/45** | 1.12× |
+## Forward-backward latency
 
-## Track 2: Time-to-Solution (seconds)
+Each value is the median of five runs, each with 100 warm-up and 2,900 measured iterations. The timed region includes the neural-network forward pass, PDE residual evaluation, scalar loss, and backward pass; it excludes the optimizer update. `vs canpinn` is `canpinn / FlashPDE`.
 
-| Case | TH | canpinn | FlashPDE | Speedup | FlashPDE L2 |
-|------|:--:|:---:|:---:|:---:|------|
-| burgers_1d_unsteady | 1e-3 | 223.4 | **178.1** | 1.25× | 0.09% |
-| diffusion_2d | 1e-3 | 102.9 | **79.9** | 1.29× | 1.90% |
-| ldc_2d | 0.08 | 497.3 | **399.2** | 1.25× | 1.43% |
-| tgv_2d | 1e-4 | 1075.8 | **631.3** | 1.70× | 3.30% |
-| ldc_3d | 0.42 | 158.9 | **102.5** | 1.55× | 0.015% |
-| tgv_3d | 3.5e-3 | 763.0 | **514.5** | 1.48× | 2.93% |
+| Case | Eager PyTorch FD (ms) | canpinn (ms) | `torch.compile` (ms) | FlashPDE (ms) | vs canpinn |
+|---|---:|---:|---:|---:|---:|
+| 1D Burgers | 10.11 | 2.85 | 3.06 | **2.34** | 1.22x |
+| 2D Diffusion | 31.68 | 3.73 | 3.81 | **3.00** | 1.24x |
+| 2D LDC | 18.12 | 6.52 | 6.16 | **3.84** | 1.70x |
+| 2D TGV | 78.53 | 7.61 | 7.59 | **4.26** | 1.79x |
+| 3D LDC | unavailable (high latency) | 11.93 | 12.01 | **5.24** | 2.28x |
+| 3D TGV | OOM | 24.40 | **20.27** | 21.71 | 1.12x |
 
-## Scaling (Peak Speedup at Large Grids)
+Run the same protocol with `python run.py --case <case> --track 1 --gpu 0`.
 
-| Case | Max Grid | Points | Peak Speedup |
-|------|------|:---:|:---:|
-| burgers_1d_unsteady | 1000×2048 | 2M | 5.6× |
-| ldc_2d | 4096² | 16.8M | 10.5× |
-| tgv_2d | 100×512² | 26.2M | 10.3× |
-| ldc_3d | 256³ | 16.8M | 18.1× |
-| tgv_3d | 20×128³ | 41.9M | 19.2× |
+## Time to solution
 
-14 kernels total, 17 PDE cases. Above: 6 core representative cases. Run `python run.py --case <case> --track 0` to benchmark any case.
+Time includes optimizer updates, compilation, autotuning, and cold-start overhead. canpinn and FlashPDE are paired over seeds 42--46 and reported as mean ± standard deviation; `torch.compile` is a single-seed reference. Runs stop at the prescribed error threshold or 300,000 epochs.
+
+| Case | canpinn (s) | `torch.compile` (s) | FlashPDE (s) | Speedup | Final L2 error, canpinn / FlashPDE |
+|---|---:|---:|---:|---:|---:|
+| 1D Burgers | 48.5 ± 31.1 | 212.0 | **47.8 ± 29.3** | 1.01x | 0.51% / 0.45% |
+| 2D Diffusion | 133.3 ± 11.6 | **94.8** | 109.7 ± 20.5 | 1.22x | 2.02% / 2.07% |
+| 2D LDC | 76.9 ± 34.2 | 591.0 | **43.9 ± 10.6** | 1.75x | 4.93% / 4.66% |
+| 2D TGV | 1026.0 ± 144.2 | 1136.2 | **696.1 ± 25.6** | 1.47x | 3.24% / 3.27% |
+| 3D LDC | 268.4 ± 51.9 | 186.5 | **116.6 ± 29.6** | 2.30x | 0.26% / 0.32% |
+| 3D TGV | 866.7 ± 68.5 | **454.0** | 805.0 ± 68.8 | 1.08x | 3.03% / 3.08% |
+
+Run this protocol with `python run.py --case <case> --track 2 --gpu 0`.
+
+## Large-grid scaling
+
+These entries report the largest evaluated grid for five representative cases. Speedup compares the fused operator with eager PyTorch FD residual evaluation.
+
+| Case | Largest evaluated grid | Points | Speedup |
+|---|---:|---:|---:|
+| 1D Burgers (unsteady) | 1000 × 2048 | 2.0M | 5.6x |
+| 2D LDC | 4096² | 16.8M | 10.5x |
+| 2D TGV | 100 × 512² | 26.2M | 10.3x |
+| 3D LDC | 256³ | 16.8M | 18.1x |
+| 3D TGV | 20 × 128³ | 41.9M | **19.2x** |
+
+Re-run a sweep with `python scaling.py --case <case> --gpu 0`.
+
+The repository contains 14 operator implementations covering 17 benchmark configurations. The tables above use the six core cases reported in the paper; the command-line interfaces support the full mapping documented in the README.

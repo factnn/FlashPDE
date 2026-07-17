@@ -45,13 +45,11 @@ def run_track1(physics, ctx, backends=None, device="cuda", gpu=0):
             torch.cuda.manual_seed_all(42 + run_i)
 
             model = make_model(physics, backend, device)
-            opt = torch.optim.Adam(model.parameters(), lr=1e-3)
 
             def step():
-                opt.zero_grad()
+                model.zero_grad(set_to_none=True)
                 loss = loss_fn(model, ctx)
                 loss.backward()
-                opt.step()
 
             # Warmup
             for _ in range(WARMUP):

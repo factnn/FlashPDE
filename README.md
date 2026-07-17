@@ -115,7 +115,9 @@ python run.py --case ldc_2d --backend all --track 1 --gpu 0
 ```
 
 Track 1 performs warm-up iterations followed by repeated timed iterations and
-reports latency, throughput, and peak allocated GPU memory.
+reports latency, throughput, and peak allocated GPU memory. The timed region includes
+model forward, PDE residual, loss, and backward evaluation, but excludes the
+optimizer update.
 
 ### Fixed-epoch training
 
