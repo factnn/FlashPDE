@@ -199,15 +199,15 @@ end-to-end gains are smaller when neural-network execution dominates.
 
 ## Citation
 
-Until a paper citation is available, cite the software repository:
+If you use FlashPDE, please cite our paper ([arXiv preprint](FlashPDE_arXiv.pdf)):
 
 ```bibtex
-@software{flashpde2026,
-  author       = {{factnn}},
-  title        = {FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
-  year         = {2026},
-  url          = {https://github.com/factnn/FlashPDE},
-  note         = {GitHub repository}
+@article{zang2026flashpde,
+  title   = {FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
+  author  = {Zang, Peiyu and Xie, Bosen and Xu, Ruoxiang and Cai, Yongqiang},
+  year    = {2026},
+  note    = {arXiv preprint},
+  url     = {https://github.com/factnn/FlashPDE}
 }
 ```
 
