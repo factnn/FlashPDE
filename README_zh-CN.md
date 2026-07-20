@@ -174,15 +174,15 @@ FlashPDE 当前面向规则笛卡尔网格和 Triton 支持的 NVIDIA GPU。增�
 
 ## 引用
 
-论文引用公开之前，请引用软件仓库：
+如果使用 FlashPDE，请引用我们的论文（[arXiv 预印本](FlashPDE_arXiv.pdf)）：
 
 ```bibtex
-@software{flashpde2026,
-  author       = {{factnn}},
-  title        = {FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
-  year         = {2026},
-  url          = {https://github.com/factnn/FlashPDE},
-  note         = {GitHub repository}
+@article{zang2026flashpde,
+  title   = {FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers},
+  author  = {Zang, Peiyu and Xie, Bosen and Xu, Ruoxiang and Cai, Yongqiang},
+  year    = {2026},
+  note    = {arXiv preprint},
+  url     = {https://github.com/factnn/FlashPDE}
 }
 ```
 

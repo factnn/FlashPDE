@@ -1,10 +1,18 @@
 cff-version: 1.2.0
-message: "If you use FlashPDE, please cite this software repository."
+message: "If you use FlashPDE, please cite the paper."
 title: "FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers"
-type: software
+type: article
 authors:
-  - family-names: "factnn"
-date-released: 2026-07-17
+  - family-names: "Zang"
+    given-names: "Peiyu"
+  - family-names: "Xie"
+    given-names: "Bosen"
+  - family-names: "Xu"
+    given-names: "Ruoxiang"
+  - family-names: "Cai"
+    given-names: "Yongqiang"
+year: 2026
+notes: "arXiv preprint"
 repository-code: "https://github.com/factnn/FlashPDE"
 url: "https://github.com/factnn/FlashPDE"
 license: MIT
