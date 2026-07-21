@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use FlashPDE, please cite the paper."
-title: "FlashPDE: A Drop-in Triton Operator Library for Neural PDE Solvers"
+title: "FlashPDE: A Drop-in Fused Triton Operator Library for Neural PDE Solvers"
 type: article
 authors:
   - family-names: "Zang"
@@ -12,7 +12,12 @@ authors:
   - family-names: "Cai"
     given-names: "Yongqiang"
 year: 2026
-notes: "arXiv preprint"
+identifiers:
+  - type: doi
+    value: "10.48550/arXiv.2607.18020"
+  - type: other
+    value: "arXiv:2607.18020"
+    description: "arXiv identifier"
 repository-code: "https://github.com/factnn/FlashPDE"
-url: "https://github.com/factnn/FlashPDE"
+url: "https://arxiv.org/abs/2607.18020"
 license: MIT
